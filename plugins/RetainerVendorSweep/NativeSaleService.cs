@@ -154,7 +154,9 @@ internal sealed unsafe class NativeSaleService : IVendorSession, IDisposable
         { reason = "出售必须在有效游戏框架线程启动。"; return false; }
         if(Blocking) { reason = "上次出售或其窗口尚未清理。"; return false; }
         if(CheckSupport() is { } unsupported) { reason = unsupported; return false; }
-        if(!SessionMatches) { reason = "角色资料尚未加载。"; return false; }
+        // This check must not use SessionMatches: cid is assigned only after adoption succeeds.
+        if(!player.IsLoaded || player.ContentId == 0 || objects.LocalPlayer == null)
+        { reason = "角色资料尚未加载。"; return false; }
         var agent = AgentRetainer.Instance();
         if(agent == null || !agent->IsAgentActive()) { reason = "当前没有可操作的雇员代理。"; return false; }
         var addon = RetainerInventory;
