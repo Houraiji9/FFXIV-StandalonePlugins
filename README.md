@@ -8,7 +8,7 @@
 
 | 插件 | 命令 | 功能 | 运行依赖 |
 | --- | --- | --- | --- |
-| 批量物品交易 / BatchTrade | `/batchtrade` | 当前角色向选中的玩家连续赠送一种指定物品，对方逐笔手动确认 | Dalamud API 15；不依赖 DailyRoutines |
+| 批量物品交易 / BatchTrade | `/batchtrade` | 当前角色向选中的玩家连续赠送一种指定物品，接收方默认逐笔手动确认，也可启用仅限指定角色的自动确认 | Dalamud API 15；不依赖 DailyRoutines |
 | 雇员收取后制作 / RetainerCraftBridge | `/retainercraft` | AutoRetainer 轮转至指定制作角色并收完雇员后制作；开头角色雇员再次到期时停止制作并恢复收取 | AutoRetainer、Artisan、Lifestream |
 | 多角色雇员直售 / RetainerVendorSweep | `/retainersell` | 手动启动，通过附近雇员铃直售角色背包物品；白名单保留，所选角色处理一遍即停 | AutoRetainer、Lifestream |
 | 雇员工坊 / RetainerWorkshop | `/workshop` | 统一收取、可选制作和角色背包直售；日／周完成 N 轮自动出售一次，本次完成 M 轮后收尾待机 | AutoRetainer、Lifestream；启用制作时另需 Artisan |

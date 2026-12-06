@@ -19,7 +19,7 @@ using Lumina.Excel.Sheets;
 
 namespace BatchTrade;
 
-/// <summary>Independent sender-only Dalamud plugin. All automation starts from an explicit UI action.</summary>
+/// <summary>Independent BatchTrade plugin: explicit sender workflow plus optional whitelisted receiver auto-confirm.</summary>
 public sealed unsafe class Plugin : IDalamudPlugin
 {
     private readonly IDalamudPluginInterface pluginInterface;
@@ -40,10 +40,11 @@ public sealed unsafe class Plugin : IDalamudPlugin
     private string? dispatchError;
 
     private enum Stage { Idle, Starting, SendingRequest, Requesting, OpeningMenu, SelectingMenu, WaitingItem, Ready, AwaitFinal, Settlement, BetweenBatches }
+    private enum AutoStage { Idle, AwaitTrade, AwaitRemoteLock, AwaitFinal, Settling }
     [Serializable]
     public sealed class Config : IPluginConfiguration
     {
-        public int Version { get; set; } = 4;
+        public int Version { get; set; } = 5;
         public uint ItemId;
         public bool HighQuality;
         public int TotalQuantity = 1;
@@ -62,6 +63,14 @@ public sealed unsafe class Plugin : IDalamudPlugin
         public int FinalConfirmDelayMs = 1000;
         public int CancelDelayMs = 300;
         public int BetweenTradesMs = 1500;
+        // Receiver-side auto-confirm. Disabled by default and restricted to one exact character.
+        public bool AutoConfirmEnabled;
+        public bool AutoConfirmDryRun = true;
+        public string AutoConfirmPartnerName = "";
+        public ushort AutoConfirmPartnerWorld;
+        public int AutoAcceptDelayMs = 800;
+        public int AutoLockDelayMs = 800;
+        public int AutoSettleMs = 800;
     }
     private readonly record struct Identity(uint Entity, string Name, ushort World);
     private readonly record struct StartRequest(uint ItemId, bool HighQuality, QuantityInputMode QuantityMode, int TotalQuantity, int GroupCount,
@@ -73,6 +82,16 @@ public sealed unsafe class Plugin : IDalamudPlugin
     private Config config = null!;
     private string itemCountInput = "1", groupCountInput = "1";
     private Stage stage;
+    private AutoStage autoStage;
+    private Identity? autoPartner;
+    private nint autoTradePointer, autoRequestPointer, autoFinalPointer;
+    private long autoTradeGeneration, autoDeadline, autoStageAt, autoRequestBornAt, autoConfirmBornAt, autoStableAt;
+    private bool autoFinalSubmitted, autoFinalMappingBound;
+    private nint autoFinalReceiver;
+    private ulong autoFinalKind;
+    private Dictionary<ItemKey, long> autoBefore = [];
+    private List<BagSlot> autoExpected = [];
+    private string autoStatus = "自动确认交易未启用。";
     private ItemKey selected;
     private Identity recipient;
     private Identity sender;
@@ -132,11 +151,16 @@ public sealed unsafe class Plugin : IDalamudPlugin
         var migratedMode = TradeQuantityRules.MigrateMode(config.Version, config.QuantityMode);
         saveMigratedConfig |= config.Version < 4 || config.QuantityMode != migratedMode;
         config.QuantityMode = migratedMode;
-        config.Version = 4;
+        saveMigratedConfig |= config.Version < 5;
+        config.Version = 5;
         if (saveMigratedConfig) SaveConfig();
         config.StartupDelayMs = Math.Clamp(config.StartupDelayMs, 0, 600_000);
         config.BetweenTradesMs = Math.Clamp(config.BetweenTradesMs, 0, 600_000);
-        commands.AddHandler("/batchtrade", new CommandInfo(OnCommand) { HelpMessage = "打开批量物品交易设置；/batchtrade stop 停止任务。" });
+        config.AutoAcceptDelayMs = Math.Clamp(config.AutoAcceptDelayMs, 100, 30_000);
+        config.AutoLockDelayMs = Math.Clamp(config.AutoLockDelayMs, 100, 30_000);
+        config.AutoSettleMs = Math.Clamp(config.AutoSettleMs, 100, 30_000);
+        if (config.AutoConfirmPartnerName.Length > 64) config.AutoConfirmPartnerName = config.AutoConfirmPartnerName[..64];
+        commands.AddHandler("/batchtrade", new CommandInfo(OnCommand) { HelpMessage = "打开批量物品交易设置；/batchtrade stop 停止发送；/batchtrade stopauto 停止接收方自动确认。" });
         pluginInterface.UiBuilder.Draw += Draw;
         pluginInterface.UiBuilder.OpenConfigUi += OpenWindow;
         pluginInterface.UiBuilder.OpenMainUi += OpenWindow;
@@ -183,6 +207,7 @@ public sealed unsafe class Plugin : IDalamudPlugin
     private void OnCommand(string command, string arguments)
     {
         if (arguments.Trim().Equals("stop", StringComparison.OrdinalIgnoreCase)) QueueStop();
+        else if (arguments.Trim().Equals("stopauto", StringComparison.OrdinalIgnoreCase)) QueueAutoStop();
         OpenWindow();
     }
 
@@ -198,6 +223,16 @@ public sealed unsafe class Plugin : IDalamudPlugin
         // A stop also invalidates a Start that has been queued but has not executed yet.
         Interlocked.Increment(ref stopGeneration);
         QueueOnFramework(() => Stop("已手动停止。未确认的交易不计入进度。", true));
+    }
+
+    private void QueueAutoStop()
+    {
+        QueueOnFramework(() =>
+        {
+            config.AutoConfirmEnabled = false;
+            SaveConfig();
+            ResetAuto("已手动停止自动确认交易。");
+        });
     }
 
     private void QueueStart(UiSnapshot snapshot)
@@ -254,7 +289,7 @@ public sealed unsafe class Plugin : IDalamudPlugin
     private void Draw()
     {
         if (!windowOpen || disposed) return;
-        ImGui.SetNextWindowSize(new Vector2(660, 650), ImGuiCond.FirstUseEver);
+        ImGui.SetNextWindowSize(new Vector2(660, 760), ImGuiCond.FirstUseEver);
         ImGui.SetNextWindowSizeConstraints(new Vector2(420, 340), new Vector2(float.MaxValue, float.MaxValue));
         var open = windowOpen;
         if (ImGui.Begin("批量物品交易###BatchTrade", ref open)) ConfigUI();
@@ -266,9 +301,10 @@ public sealed unsafe class Plugin : IDalamudPlugin
     {
         var snapshot = Volatile.Read(ref uiSnapshot);
         var pending = Volatile.Read(ref pendingUiActions) != 0 || snapshot.Cancelling;
-        ImGui.TextWrapped("只发送选中的物品；不接受对方放入的物品或金币。每笔最多 5 格，对方需逐笔手动确认。");
+        var autoBusy = autoStage != AutoStage.Idle;
+        ImGui.TextWrapped("只发送选中的物品；不接受对方放入的物品或金币。每笔最多 5 格。接收方可在下方启用仅限指定角色的自动确认。");
         ImGui.Separator();
-        ImGui.BeginDisabled(snapshot.Running || pending);
+        ImGui.BeginDisabled(snapshot.Running || pending || autoBusy);
         if (ImGui.Button("刷新背包物品")) QueueOnFramework(() => { });
         var selectedName = ItemName(config.ItemId);
         if (ImGui.BeginCombo("交易物品", config.ItemId == 0 ? "选择背包内物品" : selectedName))
@@ -341,6 +377,8 @@ public sealed unsafe class Plugin : IDalamudPlugin
         if (ImGui.Button("开始批量交易")) QueueStart(snapshot);
         ImGui.EndDisabled();
         ImGui.EndDisabled();
+        ImGui.Separator();
+        AutoConfigUI(pending);
         if (snapshot.Running || pending && !snapshot.Cancelling)
         {
             ImGui.SameLine();
@@ -362,6 +400,46 @@ public sealed unsafe class Plugin : IDalamudPlugin
             if (ImGui.Button("复制最后诊断")) ImGui.SetClipboardText(snapshot.LastDiagnostic);
             if (ImGui.CollapsingHeader("最后诊断（不含玩家身份）")) ImGui.TextWrapped(snapshot.LastDiagnostic);
         }
+    }
+
+    private void AutoConfigUI(bool pending)
+    {
+        ImGui.TextWrapped("自动确认交易（接收方）：只接受下方指定角色发起的交易；本方必须不放物品、不放金币，对方不能放金币。仅用于自己的两个账号之间单向转移道具。");
+        ImGui.BeginDisabled(pending || Running);
+        if (ImGui.Checkbox("启用自动确认交易", ref config.AutoConfirmEnabled))
+        {
+            SaveConfig();
+            if (!config.AutoConfirmEnabled) QueueOnFramework(() => ResetAuto("自动确认已关闭。"));
+            else if (autoStage == AutoStage.Idle) autoStatus = "自动确认已启用；等待指定角色的交易请求。";
+        }
+        ImGui.SameLine();
+        if (ImGui.Checkbox("演练模式（只记录不点击）", ref config.AutoConfirmDryRun)) SaveConfig();
+        ImGui.BeginDisabled(autoStage != AutoStage.Idle);
+        if (ImGui.Button("将当前目标设为自动确认对象"))
+        {
+            QueueOnFramework(() =>
+            {
+                if (objects.LocalPlayer is not IPlayerCharacter local) { autoStatus = "请先登录。"; return; }
+                if (CurrentTarget() is not { } target) { autoStatus = "请先在游戏中选中另一账号的角色。"; return; }
+                if (target == Describe(local)) { autoStatus = "不能把自己设为交易对象。"; return; }
+                config.AutoConfirmPartnerName = target.Name;
+                config.AutoConfirmPartnerWorld = target.World;
+                SaveConfig();
+                autoStatus = $"自动确认对象：{target.Name}（世界 #{target.World}）。";
+            });
+        }
+        ImGui.EndDisabled();
+        if (ImGui.CollapsingHeader("自动确认延迟（毫秒）"))
+        {
+            EditBoundedInt("接受交易请求前", ref config.AutoAcceptDelayMs, 100, 30_000);
+            EditBoundedInt("锁定交易前", ref config.AutoLockDelayMs, 100, 30_000);
+            EditBoundedInt("最终确认后结算稳定时间", ref config.AutoSettleMs, 100, 30_000);
+        }
+        ImGui.EndDisabled();
+        var partnerLabel = string.IsNullOrWhiteSpace(config.AutoConfirmPartnerName)
+            ? "未设置" : $"{config.AutoConfirmPartnerName}（世界 #{config.AutoConfirmPartnerWorld}）";
+        ImGui.TextUnformatted($"自动确认对象：{partnerLabel}");
+        ImGui.TextWrapped(autoStatus);
     }
 
     private void EditBoundedInt(string label, ref int value, int minimum, int maximum)
@@ -407,6 +485,8 @@ public sealed unsafe class Plugin : IDalamudPlugin
     private void Start(StartRequest request)
     {
         if (Running || pendingCancel != null || !Compatible) return;
+        if (autoStage != AutoStage.Idle)
+        { status = "自动确认交易进行中；请先完成或停止自动确认，再开始发送。"; return; }
         if (objects.LocalPlayer is not IPlayerCharacter local || CurrentTarget() is not { } target)
         { status = "请先登录，并选中接收物品的玩家。"; return; }
         if (target != request.Target) { status = "当前目标与点击开始时显示的玩家不同，请核对后重新开始。"; return; }
@@ -476,7 +556,8 @@ public sealed unsafe class Plugin : IDalamudPlugin
         {
             if (pendingCancel != null) ExecutePendingCancel();
             else if (Running) Advance();
-            if (windowOpen || Running) RefreshUiSnapshot();
+            else if (config.AutoConfirmEnabled || autoStage != AutoStage.Idle) AutoConfirmTick();
+            if (windowOpen || Running || config.AutoConfirmEnabled) RefreshUiSnapshot();
         }
         catch (Exception ex)
         {
@@ -843,8 +924,20 @@ public sealed unsafe class Plugin : IDalamudPlugin
 
     private void OnConfirmationLifecycle(AddonEvent type, AddonArgs args)
     {
-        if (!Running) return;
         var addon = args.GetAddonPointer<AtkUnitBase>();
+        if (!Running)
+        {
+            if (autoStage != AutoStage.AwaitFinal) return;
+            if (type == AddonEvent.PostSetup)
+            {
+                if (autoFinalPointer != 0 && (nint)addon != autoFinalPointer)
+                { ResetAuto("出现了新的确认窗口，未操作。"); return; }
+                autoFinalPointer = (nint)addon; autoConfirmBornAt = Now; autoFinalMappingBound = false;
+            }
+            else if (type == AddonEvent.PreFinalize && (nint)addon == autoFinalPointer && !autoFinalSubmitted)
+                ResetAuto("最终确认窗口被关闭，未自动确认。");
+            return;
+        }
         if (type == AddonEvent.PreFinalize)
         {
             if ((nint)addon == confirmationPointer &&
@@ -882,11 +975,27 @@ public sealed unsafe class Plugin : IDalamudPlugin
     private void OnTradeLifecycle(AddonEvent type, AddonArgs args)
     {
         var previousGeneration = tradeGeneration++;
-        if (!Running) return;
+        var addon = args.GetAddonPointer<AtkUnitBase>();
+        if (!Running)
+        {
+            if (autoStage is AutoStage.AwaitTrade or AutoStage.AwaitRemoteLock or AutoStage.AwaitFinal)
+            {
+                if (type == AddonEvent.PostSetup)
+                {
+                    if (autoTradePointer != 0 && (nint)addon != autoTradePointer)
+                        ResetAuto("出现了新的交易窗口，未操作。");
+                    else if (autoTradePointer == 0)
+                    { autoTradePointer = (nint)addon; autoTradeGeneration = tradeGeneration; }
+                }
+                else if (type == AddonEvent.PreFinalize && (nint)addon == autoTradePointer)
+                    ResetAuto("交易窗口已关闭，未继续。");
+            }
+            return;
+        }
         if (type == AddonEvent.PostSetup && ownedTradePointer != 0)
         { Stop("原交易后出现了新的交易窗口，已停止；不会操作新窗口。", false); return; }
         if (type != AddonEvent.PreFinalize) return;
-        if (ownedTradePointer != 0 && (nint)args.GetAddonPointer<AtkUnitBase>() == ownedTradePointer && ownedTradeGeneration == previousGeneration)
+        if (ownedTradePointer != 0 && (nint)addon == ownedTradePointer && ownedTradeGeneration == previousGeneration)
         {
             ownedTradeClosed = true;
             if (CanReconcileFinal()) BeginReadOnlySettlement("OriginalTradeFinalizedBeforeSubmit");
@@ -908,6 +1017,253 @@ public sealed unsafe class Plugin : IDalamudPlugin
             (AtkEventType)receive.AtkEventType is AtkEventType.ListItemClick or AtkEventType.ButtonClick or AtkEventType.MouseClick)
             Stop("本次交易菜单又收到其他点击，已停止。", true);
     }
+
+    private void AutoConfirmTick()
+    {
+        if (disposed || !framework.IsInFrameworkUpdateThread || framework.IsFrameworkUnloading) return;
+        if (!Compatible) { if (autoStage != AutoStage.Idle) ResetAuto("客户端版本不受支持。"); return; }
+        if (!config.AutoConfirmEnabled) { if (autoStage != AutoStage.Idle) ResetAuto("自动确认已关闭。"); return; }
+        if (Running || pendingCancel != null) { if (autoStage != AutoStage.Idle) ResetAuto("发送任务运行中，自动确认暂停。"); return; }
+        var manager = InventoryManager.Instance();
+        if (manager == null) return;
+        if (autoStage != AutoStage.Idle && Now >= autoDeadline)
+        { ResetAuto("自动确认等待超时，已停止；不会补点。"); return; }
+        try
+        {
+            switch (autoStage)
+            {
+                case AutoStage.Idle: AutoIdle(manager); break;
+                case AutoStage.AwaitTrade: AutoAwaitTrade(manager); break;
+                case AutoStage.AwaitRemoteLock: AutoAwaitRemoteLock(manager); break;
+                case AutoStage.AwaitFinal: AutoAwaitFinal(manager); break;
+                case AutoStage.Settling: AutoSettle(manager); break;
+            }
+        }
+        catch (Exception ex)
+        {
+            log.Error(ex, "BatchTrade auto-confirm stopped safely.");
+            ResetAuto($"自动确认遇到异常（{ex.GetType().Name}），已停止；请手动核对交易。");
+        }
+    }
+
+    private void AutoIdle(InventoryManager* manager)
+    {
+        if (!Visible(SelectYesno)) { autoRequestPointer = 0; autoRequestBornAt = 0; return; }
+        if (manager->TradeLocalState != TradeState.TradeRequestPending) return;
+        if (!IsAutoRequestPrompt(SelectYesno)) return;
+        if (!TryResolveAutoPartner(manager, out var partner))
+        { autoStatus = "检测到交易请求，但不是已配置的自动确认对象；未操作。"; return; }
+        var pointer = (nint)SelectYesno;
+        if (autoRequestPointer != pointer)
+        {
+            autoRequestPointer = pointer; autoRequestBornAt = Now;
+            autoStatus = $"检测到来自 {partner.Name} 的交易请求，等待 {config.AutoAcceptDelayMs} 毫秒后核对。";
+            return;
+        }
+        if (Now - autoRequestBornAt < config.AutoAcceptDelayMs) return;
+        if (!Visible(SelectYesno) || (nint)SelectYesno != pointer || !IsAutoRequestPrompt(SelectYesno) ||
+            manager->TradeLocalState != TradeState.TradeRequestPending || !TryResolveAutoPartner(manager, out var again) || again != partner)
+        { autoRequestPointer = 0; autoRequestBornAt = 0; autoStatus = "交易请求在校验期间发生变化，未自动接受。"; return; }
+        autoPartner = partner; autoRequestPointer = 0; autoRequestBornAt = 0;
+        autoTradePointer = 0; autoFinalPointer = 0; autoFinalSubmitted = false; autoFinalMappingBound = false;
+        autoDeadline = Now + AutoTimeoutMs; autoStageAt = Now; autoStableAt = 0;
+        if (config.AutoConfirmDryRun)
+        {
+            autoStage = AutoStage.AwaitTrade;
+            autoStatus = $"演练：将接受来自 {partner.Name} 的交易请求（未点击）。";
+            return;
+        }
+        autoStage = AutoStage.AwaitTrade;
+        SelectYesno->FireCallbackInt(0);
+        log.Information("BatchTrade auto-confirm accepted trade request from {Name}.", partner.Name);
+        autoStatus = $"已接受来自 {partner.Name} 的交易请求，等待交易窗口。";
+    }
+
+    private void AutoAwaitTrade(InventoryManager* manager)
+    {
+        if (Visible(SelectYesno))
+        {
+            if (config.AutoConfirmDryRun && Now - autoStageAt > 5_000)
+                ResetAuto("演练：未点击接受，交易请求仍停留在屏幕。");
+            return;
+        }
+        if (!Visible(Trade))
+        {
+            if (Now - autoStageAt > 5_000) ResetAuto("交易请求已接受，但交易窗口未出现。");
+            return;
+        }
+        if (!TryResolveAutoPartner(manager, out var partner) || autoPartner is not { } expected || partner != expected)
+        { ResetAuto("交易对象与自动确认对象不符。"); return; }
+        if (autoTradePointer == 0) { autoTradePointer = (nint)Trade; autoTradeGeneration = tradeGeneration; }
+        else if ((nint)Trade != autoTradePointer || tradeGeneration != autoTradeGeneration)
+        { ResetAuto("交易窗口被替换，未继续。"); return; }
+        if (manager->TradeLocalState < TradeState.SelectingTradeGoods) return;
+        autoStage = AutoStage.AwaitRemoteLock; autoStageAt = Now; autoStableAt = 0;
+        autoStatus = "交易窗口已建立，等待对方锁定交易条件。";
+    }
+
+    private void AutoAwaitRemoteLock(InventoryManager* manager)
+    {
+        var sameWindow = Visible(Trade) && (nint)Trade == autoTradePointer && tradeGeneration == autoTradeGeneration;
+        if (!sameWindow) { ResetAuto("交易窗口已关闭或替换。"); return; }
+        var partnerMatches = TryResolveAutoPartner(manager, out var partner) && autoPartner is { } expected && partner == expected;
+        if (!partnerMatches) { ResetAuto("交易对象变化，未继续。"); return; }
+        if (manager->TradeLocalState >= TradeState.LockedIn)
+        {
+            autoStage = AutoStage.AwaitFinal; autoStageAt = Now; autoFinalPointer = 0;
+            autoStatus = "本方已锁定，等待最终确认窗口。"; return;
+        }
+        if (manager->TradeLocalState != TradeState.SelectingTradeGoods) return;
+        if (manager->TradeRemoteState < TradeState.LockedIn)
+        { autoStableAt = 0; autoStatus = $"等待 {partner.Name} 点击交易。"; return; }
+        var local = ReadAutoOffer(true); var remote = ReadAutoOffer(false);
+        var localEmpty = local.Items.All(x => x.Quantity == 0);
+        var remoteHasItems = remote.Items.Any(x => x.Quantity > 0);
+        if (!AutoConfirmRules.CanLockTrade(partnerMatches, sameWindow, localEmpty, local.Gil == 0,
+            remoteHasItems, remote.Gil == 0, true, true))
+        { ResetAuto("交易内容不符合单向接收条件（本方必须为空，对方不能放金币）。"); return; }
+        if (Visible(InputNumeric) || Visible(ContextAddon) || Visible(SelectYesno)) return;
+        if (autoStableAt == 0)
+        {
+            autoStableAt = Now;
+            autoStatus = $"对方已锁定，核对 {remote.Items.Count(x => x.Quantity > 0)} 格物品。";
+            return;
+        }
+        if (Now - autoStableAt < config.AutoLockDelayMs) return;
+        var localAgain = ReadAutoOffer(true); var remoteAgain = ReadAutoOffer(false);
+        if (!SameOffer(local.Items, localAgain.Items, local.Gil, localAgain.Gil) ||
+            !SameOffer(remote.Items, remoteAgain.Items, remote.Gil, remoteAgain.Gil) ||
+            localAgain.Items.Any(x => x.Quantity != 0) || localAgain.Gil != 0 || remoteAgain.Gil != 0 ||
+            !remoteAgain.Items.Any(x => x.Quantity > 0))
+        { ResetAuto("锁定前交易内容发生变化，未点击。"); return; }
+        var button = Trade->GetComponentButtonById(33);
+        if (button == null) { ResetAuto("当前交易界面缺少交易按钮，未点击。"); return; }
+        autoBefore = TradeRules.Totals(ReadInventory());
+        autoExpected = remoteAgain.Items.Where(x => x.Quantity > 0).ToList();
+        if (config.AutoConfirmDryRun)
+        {
+            autoStage = AutoStage.AwaitFinal; autoStageAt = Now;
+            autoStatus = $"演练：将锁定并等待最终确认（未点击），对方提供 {autoExpected.Sum(x => x.Quantity)} 个。";
+            return;
+        }
+        if (!ClickTradeButton(Trade, button)) { ResetAuto("未找到交易按钮唯一有效的本地点击事件。"); return; }
+        autoStage = AutoStage.AwaitFinal; autoStageAt = Now; autoFinalPointer = 0;
+        autoFinalSubmitted = false; autoFinalMappingBound = false;
+        log.Information("BatchTrade auto-confirm locked trade with {Name}; expected {Count} items.", partner.Name, autoExpected.Sum(x => x.Quantity));
+        autoStatus = "已锁定交易，等待最终确认窗口。";
+    }
+
+    private void AutoAwaitFinal(InventoryManager* manager)
+    {
+        var sameWindow = Visible(Trade) && (nint)Trade == autoTradePointer && tradeGeneration == autoTradeGeneration;
+        if (!sameWindow) { ResetAuto("交易窗口已关闭或替换。"); return; }
+        var partnerMatches = TryResolveAutoPartner(manager, out var partner) && autoPartner is { } expected && partner == expected;
+        if (!partnerMatches) { ResetAuto("交易对象变化，未继续。"); return; }
+        if (!Visible(SelectYesno)) return;
+        var pointer = (nint)SelectYesno;
+        if (autoFinalPointer != pointer)
+        { autoFinalPointer = pointer; autoConfirmBornAt = Now; autoFinalMappingBound = false; return; }
+        var stable = Now - autoConfirmBornAt >= config.FinalConfirmDelayMs;
+        if (!stable) return;
+        var prompt = CheckFinalPrompt(SelectYesno);
+        if (prompt != FinalPromptCheck.Ready)
+        {
+            if (Now - autoConfirmBornAt < 2_000) return;
+            ResetAuto($"最终确认提示不符 [{prompt}]，未点击。"); return;
+        }
+        var owner = ReadPopupCallback(SelectYesno, out var receiver, out var kind);
+        if (owner != PopupOwner.InventoryFinal) { ResetAuto($"确认窗口归属不符（{owner}），未点击。"); return; }
+        if (autoFinalMappingBound && (receiver != autoFinalReceiver || kind != autoFinalKind))
+        { ResetAuto("确认窗回调被替换，未点击。"); return; }
+        autoFinalReceiver = receiver; autoFinalKind = kind; autoFinalMappingBound = true;
+        var local = ReadAutoOffer(true); var remote = ReadAutoOffer(false);
+        var offersUnchanged = local.Items.All(x => x.Quantity == 0) && local.Gil == 0 && remote.Gil == 0 &&
+            SameOffer(remote.Items, autoExpected, remote.Gil, 0);
+        if (!AutoConfirmRules.CanConfirmFinal(partnerMatches, sameWindow, prompt == FinalPromptCheck.Ready,
+            owner == PopupOwner.InventoryFinal, offersUnchanged, stable))
+        { ResetAuto("最终确认条件不满足，未点击。"); return; }
+        autoFinalSubmitted = true; autoStage = AutoStage.Settling; autoStageAt = Now; autoStableAt = 0;
+        if (config.AutoConfirmDryRun)
+        {
+            autoStatus = $"演练：将确认交易（未点击），预计收到 {autoExpected.Sum(x => x.Quantity)} 个。";
+            return;
+        }
+        SelectYesno->FireCallbackInt(0);
+        log.Information("BatchTrade auto-confirm confirmed trade; expected {Count} items.", autoExpected.Sum(x => x.Quantity));
+        autoStatus = "已确认交易，等待库存结算。";
+    }
+
+    private void AutoSettle(InventoryManager* manager)
+    {
+        var ended = !Visible(Trade) || manager->TradeLocalState <= TradeState.NotTrading;
+        if (!ended) { autoStatus = "已确认，等待交易窗口结束。"; return; }
+        if (autoStableAt == 0) { autoStableAt = Now; autoStatus = "交易窗口已结束，等待库存稳定。"; return; }
+        if (Now - autoStableAt < config.AutoSettleMs) return;
+        var after = TradeRules.Totals(ReadInventory());
+        if (!AutoConfirmRules.ReceivedExpected(autoBefore, after, autoExpected))
+        {
+            if (Now - autoStableAt < 5_000) { autoStatus = "交易已结束，等待库存更新后再核对。"; return; }
+            autoStatus = "交易已结束，但库存增量与对方提供的物品不一致；请手动核对。";
+        }
+        else autoStatus = $"自动确认完成：收到 {autoExpected.Sum(x => x.Quantity)} 个道具。";
+        if (!autoStatus.StartsWith("自动确认完成", StringComparison.Ordinal))
+            log.Warning("BatchTrade auto-confirm settlement mismatch: {Status}", autoStatus);
+        autoStage = AutoStage.Idle; autoPartner = null; autoTradePointer = 0;
+        autoExpected = []; autoBefore = []; autoDeadline = 0; autoStableAt = 0;
+    }
+
+    private void ResetAuto(string reason)
+    {
+        var cancelOwn = autoStage == AutoStage.AwaitFinal && !autoFinalSubmitted && !config.AutoConfirmDryRun &&
+            autoFinalPointer != 0 && Visible(SelectYesno) && (nint)SelectYesno == autoFinalPointer;
+        var pointer = autoFinalPointer;
+        autoStage = AutoStage.Idle; autoPartner = null; autoTradePointer = 0;
+        autoRequestPointer = 0; autoFinalPointer = 0; autoRequestBornAt = 0; autoConfirmBornAt = 0;
+        autoDeadline = 0; autoStableAt = 0; autoStageAt = 0; autoFinalSubmitted = false; autoFinalMappingBound = false;
+        autoExpected = []; autoBefore = [];
+        autoStatus = reason;
+        log.Information("BatchTrade auto-confirm reset: {Reason}", reason);
+        if (!cancelOwn) return;
+        try
+        {
+            if (Visible(SelectYesno) && (nint)SelectYesno == pointer &&
+                ReadPopupCallback(SelectYesno, out _, out _) == PopupOwner.InventoryFinal)
+                SelectYesno->FireCallbackInt(1);
+        }
+        catch (Exception ex) { log.Warning(ex, "BatchTrade could not cancel its auto-confirm prompt."); }
+    }
+
+    private bool TryResolveAutoPartner(InventoryManager* manager, out Identity partner)
+    {
+        partner = default;
+        if (manager == null || manager->TradePartnerEntityId == 0) return false;
+        if (objects.SearchByEntityId(manager->TradePartnerEntityId) is not IPlayerCharacter other) return false;
+        var actual = Describe(other);
+        if (!AutoConfirmRules.PartnerMatches(config.AutoConfirmPartnerName, config.AutoConfirmPartnerWorld,
+            actual.Name, actual.World)) return false;
+        partner = actual; return true;
+    }
+
+    private static (List<BagSlot> Items, int Gil) ReadAutoOffer(bool local)
+    {
+        var manager = InventoryManager.Instance();
+        var gil = manager == null ? -1 : local ? manager->TradeItemsLocal[5].Quantity : manager->TradeItemsRemote[5].Quantity;
+        return (ReadOffer(local), gil);
+    }
+
+    private static bool SameOffer(IReadOnlyList<BagSlot> a, IReadOnlyList<BagSlot> b, int gilA, int gilB) =>
+        gilA == gilB && a.Count == b.Count && a.SequenceEqual(b);
+
+    private bool IsAutoRequestPrompt(AtkUnitBase* addon)
+    {
+        if (addon == null || addon->AtkValues == null || addon->AtkValuesCount == 0) return false;
+        if (addon->AtkValues[0].Type is not (AtkValueType.String or AtkValueType.ManagedString or AtkValueType.ConstString)) return false;
+        var expected = AddonText(53);
+        var actual = PlainText(addon->AtkValues[0].String);
+        return expected.Length > 0 && actual.Contains(expected, StringComparison.Ordinal) && actual.Length <= expected.Length + 64;
+    }
+
+    private int AutoTimeoutMs => Math.Clamp(config.TimeoutSeconds, 15, 600) * 1000;
 
     private bool CanSend(TradeActionKind action, int delay)
     {

@@ -414,6 +414,34 @@ Check(!TradeQuantityRules.TryResolve(QuantityInputMode.Groups, 1, int.MaxValue, 
 Check(TradeQuantityRules.TryResolve(QuantityInputMode.Groups, 1, 2, 9999, out var largeStack) && largeStack == 19998,
     "group size is not silently limited to the per-trade-slot maximum");
 Check(!TradeQuantityRules.TryResolve(QuantityInputMode.Items, 10_000_001, 1, 999, out _), "execution also rejects oversized individual totals");
+Check(AutoConfirmRules.PartnerMatches("Alice", 1, "Alice", 1), "auto-confirm partner exact name and world accepted");
+Check(!AutoConfirmRules.PartnerMatches("Alice", 1, "Alice", 2), "auto-confirm partner different world rejected");
+Check(!AutoConfirmRules.PartnerMatches("Alice", 1, "alice", 1), "auto-confirm partner name is case sensitive");
+Check(!AutoConfirmRules.PartnerMatches("", 1, "", 1), "auto-confirm partner must be configured");
+Check(AutoConfirmRules.CanAcceptRequest(true, true, true, true, true, true), "auto-confirm request ready");
+Check(!AutoConfirmRules.CanAcceptRequest(true, true, false, true, true, true), "auto-confirm request needs pending trade state");
+Check(!AutoConfirmRules.CanAcceptRequest(true, true, true, false, true, true), "auto-confirm request needs inspected prompt");
+Check(!AutoConfirmRules.CanAcceptRequest(true, true, true, true, false, true), "auto-confirm request needs the same window");
+Check(!AutoConfirmRules.CanAcceptRequest(true, true, true, true, true, false), "auto-confirm request needs stable observation");
+Check(AutoConfirmRules.CanLockTrade(true, true, true, true, true, true, true, true), "auto-confirm lock ready");
+Check(!AutoConfirmRules.CanLockTrade(true, true, false, true, true, true, true, true), "auto-confirm lock refuses local items");
+Check(!AutoConfirmRules.CanLockTrade(true, true, true, false, true, true, true, true), "auto-confirm lock refuses local gil");
+Check(!AutoConfirmRules.CanLockTrade(true, true, true, true, false, true, true, true), "auto-confirm lock needs remote items");
+Check(!AutoConfirmRules.CanLockTrade(true, true, true, true, true, false, true, true), "auto-confirm lock refuses remote gil");
+Check(!AutoConfirmRules.CanLockTrade(true, true, true, true, true, true, false, true), "auto-confirm lock waits for remote lock-in");
+Check(!AutoConfirmRules.CanLockTrade(true, false, true, true, true, true, true, true), "auto-confirm lock refuses a replaced window");
+Check(AutoConfirmRules.CanConfirmFinal(true, true, true, true, true, true), "auto-confirm final ready");
+Check(!AutoConfirmRules.CanConfirmFinal(true, true, false, true, true, true), "auto-confirm final needs inspected prompt");
+Check(!AutoConfirmRules.CanConfirmFinal(true, true, true, false, true, true), "auto-confirm final needs inventory owner");
+Check(!AutoConfirmRules.CanConfirmFinal(true, true, true, true, false, true), "auto-confirm final refuses changed offers");
+Check(!AutoConfirmRules.CanConfirmFinal(true, true, true, true, true, false), "auto-confirm final needs stable observation");
+var autoBefore = new Dictionary<ItemKey, long> { [item] = 10, [other] = 5 };
+var autoAfter = new Dictionary<ItemKey, long> { [item] = 20, [other] = 5 };
+Check(AutoConfirmRules.ReceivedExpected(autoBefore, autoAfter, [new(0, 0, item, 10)]), "auto-confirm exact item gain accepted");
+Check(!AutoConfirmRules.ReceivedExpected(autoBefore, autoAfter, [new(0, 0, item, 9)]), "auto-confirm wrong item gain rejected");
+var autoLoss = new Dictionary<ItemKey, long> { [item] = 20, [other] = 4 };
+Check(!AutoConfirmRules.ReceivedExpected(autoBefore, autoLoss, [new(0, 0, item, 10)]), "auto-confirm unrelated item loss rejected");
+Check(!AutoConfirmRules.ReceivedExpected(autoBefore, autoBefore, []), "auto-confirm empty expected gain rejected");
 Check(TradeQuantityRules.MigrateMode(3, QuantityInputMode.Groups) == QuantityInputMode.Items,
     "old configurations retain individual-count semantics");
 Check(TradeQuantityRules.MigrateMode(4, QuantityInputMode.Groups) == QuantityInputMode.Groups,
