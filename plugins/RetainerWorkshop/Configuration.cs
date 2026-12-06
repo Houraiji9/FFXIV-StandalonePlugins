@@ -19,12 +19,14 @@ public sealed class WorkshopConfiguration : IPluginConfiguration
     public CraftDelays CraftDelays { get; set; } = new();
     public Dictionary<int, CraftMode> RecipeModes { get; set; } = [];
     public bool ArtisanAutoModeConfirmed { get; set; }
-    public SaleRules Sales { get; set; } = new();
+    public SaleRules Sales { get; set; } = new() { WhitelistOnly = true };
     public VendorDelays SaleDelays { get; set; } = new();
     public VendorDelays RotationDelays { get; set; } = new();
     public List<ulong> SaleCharacterOrder { get; set; } = [];
     public HashSet<ulong> ExcludedSaleCharacters { get; set; } = [];
     public ScheduleSettings Schedule { get; set; } = new();
+    // Auto-sell the whitelist when the retainer inventory page is already open. Default off.
+    public bool AutoSellCurrentPage { get; set; }
     // This manual run only; zero disables the round limit. Never enables automatic startup.
     public int StopAfterRounds { get; set; }
 
@@ -76,7 +78,7 @@ public sealed class WorkshopConfiguration : IPluginConfiguration
             CraftDelays = CraftDelays.Freeze(), RecipeModes = new(RecipeModes), ArtisanAutoModeConfirmed = ArtisanAutoModeConfirmed,
             Sales = Sales.Freeze(), SaleDelays = SaleDelays.Freeze(), RotationDelays = RotationDelays.Freeze(),
             SaleCharacterOrder = new(SaleCharacterOrder), ExcludedSaleCharacters = new(ExcludedSaleCharacters),
-            Schedule = Schedule.Freeze(), StopAfterRounds = StopAfterRounds
+            Schedule = Schedule.Freeze(), StopAfterRounds = StopAfterRounds, AutoSellCurrentPage = AutoSellCurrentPage
         };
     }
 }

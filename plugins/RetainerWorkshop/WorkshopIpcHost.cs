@@ -171,6 +171,19 @@ internal sealed unsafe class WorkshopIpcHost(IDalamudPluginInterface pi, IClient
         if(Get<int>("AutoRetainer.GetConfig.MultiModeType") != 0)
             throw new InvalidOperationException("AR 多角色范围必须为 Retainers（仅雇员）。" + RetainerModeHelp);
     }
+    // Single-character sale on the retainer inventory page the user already opened.
+    // AutoRetainer/Lifestream settings are not required for this path; only stop their active work.
+    public void ValidateCurrentPageSale()
+    {
+        if(Loaded("RetainerCraftBridge") || Loaded("RetainerVendorSweep"))
+            throw new InvalidOperationException("请先禁用旧的雇员收取后制作及多角色雇员直售，避免同时接管。");
+        if(!LoggedIn || !player.IsLoaded || player.ContentId == 0)
+            throw new InvalidOperationException("请先登录角色并等待资料加载。");
+        if(Loaded("AutoRetainer") && ArBusy)
+            throw new InvalidOperationException("AutoRetainer 正在运行；请先停止其自动任务。");
+        if(Loaded("Lifestream") && NavigationBusy)
+            throw new InvalidOperationException("Lifestream 正在导航或换角；请先等待其结束。");
+    }
     public CyclePlan PrepareCollection(ulong firstCid, ulong endCid, bool requireArtisan)
     {
         ValidateExclusive(requireArtisan);

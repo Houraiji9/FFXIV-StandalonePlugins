@@ -19,6 +19,7 @@ public interface IWorkshopActions
     void Start();
     void Stop();
     void ManualSale();
+    void ManualSaleCurrentPage();
     void RefreshCharacters();
     void PreviewInventory();
     void PreviewImport();
@@ -212,62 +213,86 @@ public sealed class WorkshopWindow
     private void DrawSales(WorkshopUiState state)
     {
         var rules = config.Sales;
-        ImGui.TextWrapped("仅直售角色普通背包中匹配的整堆物品；白名单是保留不售名单，优先于出售品类和物品。不会出售雇员仓库，也不在这里输入部分数量。");
+        var whitelist = rules.WhitelistOnly;
+        if(ImGui.Checkbox("白名单模式：只出售名单内道具", ref whitelist)) { rules.WhitelistOnly = whitelist; Save(); }
+        ImGui.TextWrapped(whitelist
+            ? "白名单模式：只有加入白名单的道具会被出售，未加入的一律不卖。鼠标悬停可看提示；单击物品行或“白名单”勾选框加入／移出。"
+            : "旧模式：按物品与品类出售，永不售卖名单优先。建议切回白名单模式。");
         var nq = rules.IncludeNq; var hq = rules.IncludeHq;
         if(ImGui.Checkbox("允许 NQ", ref nq)) { rules.IncludeNq = nq; Save(); }
         ImGui.SameLine(); if(ImGui.Checkbox("允许 HQ", ref hq)) { rules.IncludeHq = hq; Save(); }
+        var auto = config.AutoSellCurrentPage;
+        if(ImGui.Checkbox("打开雇员仓库时自动出售白名单（单角色）", ref auto)) { config.AutoSellCurrentPage = auto; Save(); }
+        ImGui.TextWrapped("自动出售只在当前角色已经打开雇员仓库页面时生效；不换角、不开铃、不关闭页面。默认关闭。");
         if(ImGui.Button("读取／刷新当前角色背包")) actions.PreviewInventory();
+        ImGui.SameLine();
+        if(ImGui.Button("出售当前雇员页面（白名单）")) actions.ManualSaleCurrentPage();
+        ImGui.SameLine(); ImGui.TextUnformatted("需已打开雇员仓库");
         DrawInventory(state.Inventory, rules);
-        if(ImGui.CollapsingHeader("从全部道具库添加／按品类出售"))
+        if(ImGui.CollapsingHeader(whitelist ? "添加白名单道具（全部道具库）" : "从全部道具库添加／按品类出售"))
         {
-        if(ImGui.BeginCombo("品类筛选", category == 0 ? "全部品类（只筛选显示）" : categories.GetValueOrDefault(category, "未知品类")))
-        {
-            if(ImGui.Selectable("全部品类（只筛选显示）", category == 0)) category = 0;
-            foreach(var pair in categories.OrderBy(x => x.Value))
-                if(ImGui.Selectable($"{pair.Value}##category{pair.Key}", pair.Key == category)) category = pair.Key;
-            ImGui.EndCombo();
-        }
-        if(category != 0)
-        {
-            var selected = rules.CategoryIds.Contains(category);
-            if(ImGui.Checkbox("出售此品类（保留名单除外）", ref selected)) { if(selected) rules.CategoryIds.Add(category); else rules.CategoryIds.Remove(category); Save(); }
-        }
-        ImGui.InputText("搜索物品名称或 ID", ref itemSearch, 120); ImGui.Checkbox("只显示已设规则的物品", ref selectedOnly);
-        var key = (category, itemSearch, selectedOnly, rulesRevision);
-        if(filterKey != key)
-        {
-            filtered = orderedItems.Where(x => (category == 0 || x.Category == category) &&
-                (x.Name.Contains(itemSearch, StringComparison.OrdinalIgnoreCase) || x.Id.ToString() == itemSearch) &&
-                (!selectedOnly || rules.ItemIds.Contains(x.Id) || rules.CategoryIds.Contains(x.Category) || Protected(x.Id))).ToArray();
-            filterKey = key;
-        }
-        ImGui.BeginChild("sale-items", new Vector2(0, 240), true);
-        foreach(var item in filtered.Take(200))
-        {
-            ImGui.PushID((int)item.Id);
-            var sell = rules.ItemIds.Contains(item.Id);
-            if(ImGui.Checkbox("出售", ref sell)) { if(sell) rules.ItemIds.Add(item.Id); else rules.ItemIds.Remove(item.Id); Save(); }
-            ImGui.SameLine(); var protect = Protected(item.Id);
-            if(ImGui.Checkbox("保留不售", ref protect))
+            if(!whitelist && ImGui.BeginCombo("品类筛选", category == 0 ? "全部品类（只筛选显示）" : categories.GetValueOrDefault(category, "未知品类")))
             {
-                if(protect)
-                { if(!rules.CategoryProtectedItemIds.TryGetValue(item.Category, out var list)) rules.CategoryProtectedItemIds[item.Category] = list = []; list.Add(item.Id); }
-                else { rules.ProtectedItemIds.Remove(item.Id); foreach(var list in rules.CategoryProtectedItemIds.Values) list.Remove(item.Id); }
-                Save();
+                if(ImGui.Selectable("全部品类（只筛选显示）", category == 0)) category = 0;
+                foreach(var pair in categories.OrderBy(x => x.Value))
+                    if(ImGui.Selectable($"{pair.Value}##category{pair.Key}", pair.Key == category)) category = pair.Key;
+                ImGui.EndCombo();
             }
-            ImGui.SameLine(); ImGui.TextUnformatted($"{item.Name} #{item.Id}"); ImGui.PopID();
+            if(!whitelist && category != 0)
+            {
+                var selectedCategory = rules.CategoryIds.Contains(category);
+                if(ImGui.Checkbox("出售此品类（永不售卖名单除外）", ref selectedCategory)) { if(selectedCategory) rules.CategoryIds.Add(category); else rules.CategoryIds.Remove(category); Save(); }
+            }
+            ImGui.InputText("搜索物品名称或 ID", ref itemSearch, 120); ImGui.Checkbox("只显示已加入白名单／有规则的物品", ref selectedOnly);
+            var key = (category, itemSearch, selectedOnly, rulesRevision);
+            if(filterKey != key)
+            {
+                filtered = orderedItems.Where(x => (category == 0 || x.Category == category) &&
+                    (x.Name.Contains(itemSearch, StringComparison.OrdinalIgnoreCase) || x.Id.ToString() == itemSearch) &&
+                    (!selectedOnly || rules.ItemIds.Contains(x.Id) || !whitelist && rules.CategoryIds.Contains(x.Category) || Protected(x.Id))).ToArray();
+                filterKey = key;
+            }
+            ImGui.BeginChild("sale-items", new Vector2(0, 240), true);
+            foreach(var item in filtered.Take(200))
+            {
+                ImGui.PushID((int)item.Id);
+                var selected = rules.ItemIds.Contains(item.Id);
+                if(ImGui.Checkbox("白名单", ref selected))
+                {
+                    if(selected) rules.ItemIds.Add(item.Id); else rules.ItemIds.Remove(item.Id);
+                    Save();
+                }
+                ImGui.SameLine();
+                if(ImGui.Selectable($"{item.Name} #{item.Id}", selected))
+                {
+                    if(selected) rules.ItemIds.Remove(item.Id); else rules.ItemIds.Add(item.Id);
+                    Save();
+                }
+                if(ImGui.IsItemHovered()) ImGui.SetTooltip(selected ? "单击移出白名单" : "单击加入白名单");
+                if(!whitelist)
+                {
+                    ImGui.SameLine(); var protect = Protected(item.Id);
+                    if(ImGui.Checkbox("永不售卖", ref protect))
+                    {
+                        if(protect)
+                        { if(!rules.CategoryProtectedItemIds.TryGetValue(item.Category, out var list)) rules.CategoryProtectedItemIds[item.Category] = list = []; list.Add(item.Id); }
+                        else { rules.ProtectedItemIds.Remove(item.Id); foreach(var list in rules.CategoryProtectedItemIds.Values) list.Remove(item.Id); }
+                        Save();
+                    }
+                }
+                ImGui.PopID();
+            }
+            if(filtered.Length > 200) ImGui.TextWrapped($"匹配 {filtered.Length} 项，显示前 200 项；请缩小搜索范围。");
+            ImGui.EndChild();
         }
-        if(filtered.Length > 200) ImGui.TextWrapped($"匹配 {filtered.Length} 项，显示前 200 项；请缩小搜索范围。");
-        ImGui.EndChild();
-        }
-        if(ImGui.CollapsingHeader("核对全部出售品类与保留名单"))
+        if(ImGui.CollapsingHeader("核对白名单与永不售卖名单"))
         {
-            foreach(var id in rules.CategoryIds.Order()) ImGui.TextUnformatted("出售品类：" + categories.GetValueOrDefault(id, $"未知 #{id}"));
-            ImGui.InputText("筛选保留名单", ref protectSearch, 120);
+            foreach(var id in rules.ItemIds.Order()) ImGui.TextUnformatted("白名单：" + (catalog.GetValueOrDefault(id)?.Name ?? $"未知 #{id}"));
+            ImGui.InputText("筛选永不售卖名单", ref protectSearch, 120);
             foreach(var id in rules.ProtectedItemIds.Concat(rules.CategoryProtectedItemIds.Values.SelectMany(x => x)).Distinct().Order())
             {
                 var label = catalog.GetValueOrDefault(id)?.Name ?? $"未知物品 #{id}";
-                if(label.Contains(protectSearch, StringComparison.OrdinalIgnoreCase) || id.ToString() == protectSearch) ImGui.TextUnformatted($"保留不售：{label} #{id}");
+                if(label.Contains(protectSearch, StringComparison.OrdinalIgnoreCase) || id.ToString() == protectSearch) ImGui.TextUnformatted($"永不售卖：{label} #{id}");
             }
         }
     }
@@ -275,18 +300,18 @@ public sealed class WorkshopWindow
     {
         if(snapshot == null)
         {
-            ImGui.TextWrapped("点击上方按钮读取当前角色普通背包，再勾选要出售的物品；无需先建立出售规则。");
+            ImGui.TextWrapped("点击上方按钮读取当前角色普通背包，再勾选或单击物品加入白名单；无需先建立出售规则。");
             return;
         }
         var contents = InventoryPreviewRules.Project(snapshot, rules);
-        ImGui.TextWrapped($"背包：{contents.Rows.Length} 种 / {contents.Slots} 格 / {contents.Quantity} 个；当前规则匹配：{contents.MatchedSlots} 格 / {contents.MatchedQuantity} 个。");
-        ImGui.TextWrapped($"读取时间 {snapshot.ReadAt.ToLocalTime():HH:mm:ss}；这是库存快照，背包变化后请刷新。勾选自动保存，同一道具所有堆叠共用名单，NQ/HQ 由上方开关控制。执行时仍重新核对资格与价格。");
-        ImGui.TextWrapped("保留名单优先；已保留物品须先明确取消“保留不售”才能选择出售。取消被整类规则选中的物品，会自动加入保留名单。");
+        ImGui.TextWrapped($"背包：{contents.Rows.Length} 种 / {contents.Slots} 格 / {contents.Quantity} 个；白名单匹配：{contents.MatchedSlots} 格 / {contents.MatchedQuantity} 个。");
+        ImGui.TextWrapped($"读取时间 {snapshot.ReadAt.ToLocalTime():HH:mm:ss}；这是库存快照，背包变化后请刷新。鼠标悬停可看提示，单击物品行或“白名单”勾选框加入／移出；NQ/HQ 由上方开关控制。执行时仍重新核对资格与价格。");
+        ImGui.TextWrapped("“永不售卖”优先于白名单；已加入白名单的物品仍可被永不售卖名单阻止。");
         if(contents.Slots == 0) { ImGui.TextWrapped("读取成功：当前普通背包没有物品。"); return; }
-        if(rules.ItemIds.Count == 0 && rules.CategoryIds.Count == 0)
-            ImGui.TextWrapped("尚未设置出售名单，请从下方勾选；背包物品仍全部显示。");
+        if(rules.ItemIds.Count == 0)
+            ImGui.TextWrapped("白名单为空，当前不会出售任何物品。请从下方列表加入要出售的道具。");
         else if(contents.MatchedSlots == 0)
-            ImGui.TextWrapped("背包已读取，但没有物品匹配当前规则；请核对选择、保留名单和 NQ/HQ。");
+            ImGui.TextWrapped("白名单已有物品，但当前背包没有匹配；请核对品质开关和永不售卖名单。");
         ImGui.InputText("筛选背包物品名称或 ID", ref inventorySearch, 120);
         var rows = contents.Rows.Where(x => x.Name.Contains(inventorySearch, StringComparison.OrdinalIgnoreCase)
             || x.ItemId.ToString() == inventorySearch).ToArray();
@@ -296,11 +321,16 @@ public sealed class WorkshopWindow
             ImGui.PushID("inventory-" + row.ItemId);
             var selected = row.Selected;
             ImGui.BeginDisabled(row.Protected || !row.CanSelect);
-            if(ImGui.Checkbox("出售", ref selected) && InventoryPreviewRules.SetSaleSelection(rules, row, selected)) Save();
+            if(ImGui.Checkbox("白名单", ref selected) && InventoryPreviewRules.SetSaleSelection(rules, row, selected)) Save();
             ImGui.EndDisabled(); ImGui.SameLine();
             var keep = row.Protected;
-            if(ImGui.Checkbox("保留不售", ref keep) && InventoryPreviewRules.SetProtection(rules, row.ItemId, keep)) Save();
-            ImGui.SameLine(); ImGui.TextUnformatted($"{row.Name} #{row.ItemId} · NQ {row.NqQuantity} / HQ {row.HqQuantity} · {row.Slots} 格");
+            if(ImGui.Checkbox("永不售卖", ref keep) && InventoryPreviewRules.SetProtection(rules, row.ItemId, keep)) Save();
+            ImGui.SameLine();
+            if(ImGui.Selectable($"{row.Name} #{row.ItemId} · NQ {row.NqQuantity} / HQ {row.HqQuantity} · {row.Slots} 格", selected))
+            {
+                if(InventoryPreviewRules.SetSaleSelection(rules, row, !selected)) Save();
+            }
+            if(ImGui.IsItemHovered()) ImGui.SetTooltip(selected ? "单击移出白名单" : "单击加入白名单");
             ImGui.TextWrapped($"{row.Status}；匹配 {row.MatchedQuantity} 个");
             ImGui.PopID();
         }
@@ -401,13 +431,14 @@ public sealed class WorkshopWindow
                 .OrderBy(x => config.SaleCharacterOrder.IndexOf(x.Cid) is var i && i >= 0 ? i : int.MaxValue).ToArray();
             if(manual)
             {
-                ImGui.TextWrapped($"角色 {selected.Length} 个；出售物品规则 {config.Sales.ItemIds.Count} 项、品类 {config.Sales.CategoryIds.Count} 项；品质 {(config.Sales.IncludeNq ? "NQ " : "")}{(config.Sales.IncludeHq ? "HQ" : "")}。");
+                ImGui.TextWrapped($"角色 {selected.Length} 个；白名单 {config.Sales.ItemIds.Count} 项；品质 {(config.Sales.IncludeNq ? "NQ " : "")}{(config.Sales.IncludeHq ? "HQ" : "")}。");
                 ImGui.BeginChild("confirm-sale-plan", new Vector2(640, 240), true);
                 foreach(var character in selected) ImGui.TextUnformatted($"{character.Name}@{character.World}");
-                foreach(var id in config.Sales.CategoryIds.Order()) ImGui.TextUnformatted("出售品类：" + categories.GetValueOrDefault(id, $"未知 #{id}"));
-                foreach(var id in config.Sales.ItemIds.Order()) ImGui.TextUnformatted("出售物品：" + (catalog.GetValueOrDefault(id)?.Name ?? $"未知 #{id}"));
+                if(!config.Sales.WhitelistOnly)
+                    foreach(var id in config.Sales.CategoryIds.Order()) ImGui.TextUnformatted("出售品类：" + categories.GetValueOrDefault(id, $"未知 #{id}"));
+                foreach(var id in config.Sales.ItemIds.Order()) ImGui.TextUnformatted("白名单：" + (catalog.GetValueOrDefault(id)?.Name ?? $"未知 #{id}"));
                 foreach(var id in config.Sales.ProtectedItemIds.Concat(config.Sales.CategoryProtectedItemIds.Values.SelectMany(x => x)).Distinct().Order())
-                    ImGui.TextUnformatted("保留不售：" + (catalog.GetValueOrDefault(id)?.Name ?? $"未知 #{id}"));
+                    ImGui.TextUnformatted("永不售卖：" + (catalog.GetValueOrDefault(id)?.Name ?? $"未知 #{id}"));
                 ImGui.EndChild();
             }
             else
@@ -415,7 +446,7 @@ public sealed class WorkshopWindow
                 string Role(ulong cid) => state.Characters.FirstOrDefault(x => x.Cid == cid) is { } row ? $"{row.Name}@{row.World}" : "尚未核对的角色";
                 ImGui.TextUnformatted($"开头：{Role(config.FirstCharacterCid)}　收尾：{Role(config.LastCharacterCid)}");
                 ImGui.TextWrapped(config.CraftEnabled ? $"制作：{Role(config.CraftCharacterCid)}，配方 #{config.RecipeId}，最多 {config.CraftCount} 次，{ModeLabel(config.RecipeModes.GetValueOrDefault(config.RecipeId, CraftMode.Standard))}。" : "本次不启用制作阶段。");
-                ImGui.TextWrapped(config.Schedule.Enabled ? $"自动直售：{(config.Schedule.Mode == PeriodMode.Daily ? "每日" : "每周")}完成 {config.Schedule.RoundsBeforeSale} 轮后最多一次，按直售角色与保留规则执行。" : "日／周自动直售已关闭。");
+                ImGui.TextWrapped(config.Schedule.Enabled ? $"自动直售：{(config.Schedule.Mode == PeriodMode.Daily ? "每日" : "每周")}完成 {config.Schedule.RoundsBeforeSale} 轮后最多一次，按直售角色与白名单执行。" : "日／周自动直售已关闭。");
                 ImGui.TextUnformatted(config.StopAfterRounds == 0 ? "本次不按轮数停止。" : $"本次完成 {config.StopAfterRounds} 轮后停止。");
             }
             var issue = config.Validate(manual);

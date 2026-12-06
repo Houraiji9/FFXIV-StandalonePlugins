@@ -38,6 +38,8 @@ public sealed class Plugin : IDalamudPlugin, IWorkshopActions
     private string? configurationIssue;
     private string message = "先刷新角色与配置规则；不会自动开始。";
     private bool requireArtisan;
+    private bool currentPageSale, autoSellPageConsumed;
+    private long nextAutoSellAttempt;
     private volatile bool disposed;
     private int pending, stopGeneration, stopRequested;
     private long nextUiPublish;
@@ -75,6 +77,7 @@ public sealed class Plugin : IDalamudPlugin, IWorkshopActions
     {
         try
         {
+            var missingWhitelist = false;
             if(pi.ConfigFile.Exists)
             {
                 // Property initializers must not turn a missing protection field into an empty allow-to-sell rule.
@@ -84,10 +87,13 @@ public sealed class Plugin : IDalamudPlugin, IWorkshopActions
                 foreach(var name in new[] { "ItemIds", "CategoryIds", "ProtectedItemIds", "CategoryProtectedItemIds" })
                     if(!rules.TryGetProperty(name, out var field) || field.ValueKind == JsonValueKind.Null)
                         throw new InvalidDataException("出售/保护字段缺失：" + name);
+                // Existing 0.1.9 configs predate the whitelist switch. Only an explicit saved false keeps the old mode.
+                missingWhitelist = !rules.TryGetProperty("WhitelistOnly", out _);
             }
             var loaded = pi.GetPluginConfig();
             if(loaded != null && loaded is not WorkshopConfiguration) throw new InvalidDataException("配置类型不符。");
             var result = loaded as WorkshopConfiguration ?? new();
+            if(missingWhitelist && result.Sales != null) result.Sales.WhitelistOnly = true;
             if(result.ValidateShape() is { } issue) throw new InvalidDataException(issue);
             return result;
         }
@@ -135,6 +141,23 @@ public sealed class Plugin : IDalamudPlugin, IWorkshopActions
     }
     public void Start() => QueueStart(false);
     public void ManualSale() => QueueStart(true);
+    public void ManualSaleCurrentPage() => Queue(StartCurrentPageSale);
+    private void StartCurrentPageSale()
+    {
+        if(configurationIssue != null) throw new InvalidOperationException(configurationIssue);
+        if(coordinator.Blocking || runtime.Blocking || currentPageSale)
+            throw new InvalidOperationException("上次流程尚未结束或正在出售当前页面。");
+        if(nativeSale.CheckSupport() is { } unsupported) throw new InvalidOperationException(unsupported);
+        host.ValidateCurrentPageSale();
+        var selected = config.Freeze();
+        if(selected.Sales.ItemIds.Count == 0) throw new InvalidOperationException("白名单为空；请先加入要出售的道具。");
+        if(selected.Sales.Validate() is { } invalid) throw new InvalidOperationException(invalid);
+        if(!suppression.TryAcquire(out var error)) throw new InvalidOperationException(error);
+        try { nativeSale.BeginCurrent(player.ContentId, selected.Sales, selected.SaleDelays); }
+        catch { suppression.Release(); throw; }
+        currentPageSale = true; requireArtisan = false;
+        message = "已接管当前雇员页面；只出售白名单，完成后不关闭页面。";
+    }
     private void QueueStart(bool manual)
     {
         WorkshopConfiguration selected;
@@ -194,6 +217,12 @@ public sealed class Plugin : IDalamudPlugin, IWorkshopActions
     {
         if(disposed || framework.IsFrameworkUnloading || !framework.IsInFrameworkUpdateThread ||
             Interlocked.Exchange(ref stopRequested, 0) == 0) return;
+        if(currentPageSale || nativeSale.Blocking)
+        {
+            nativeSale.Stop();
+            message = "已请求停止当前雇员页面出售；不会关闭你打开的页面。";
+            if(currentPageSale) return;
+        }
         if(coordinator.Blocking || runtime.Blocking) coordinator.Stop();
     }
     private void Update(IFramework _)
@@ -203,6 +232,39 @@ public sealed class Plugin : IDalamudPlugin, IWorkshopActions
         {
             ApplyStop();
             if(inventoryPreview != null && (!host.LoggedIn || host.CurrentCid != inventoryPreview.ContentId)) inventoryPreview = null;
+            if(!currentPageSale && config.AutoSellCurrentPage && !coordinator.Blocking && !runtime.Blocking)
+            {
+                if(!nativeSale.IsCurrentRetainerPageOpen()) { autoSellPageConsumed = false; nextAutoSellAttempt = 0; }
+                else if(!autoSellPageConsumed && config.Sales.WhitelistOnly && config.Sales.ItemIds.Count > 0 &&
+                    Environment.TickCount64 >= nextAutoSellAttempt)
+                {
+                    try { StartCurrentPageSale(); autoSellPageConsumed = true; }
+                    catch(Exception ex)
+                    {
+                        nextAutoSellAttempt = Environment.TickCount64 + 3_000;
+                        message = "自动出售当前页面未启动：" + ex.Message;
+                    }
+                }
+            }
+            if(currentPageSale)
+            {
+                try
+                {
+                    if(!suppression.TryAcquire(out var error)) { nativeSale.Stop(); message = error; }
+                    else { nativeSale.Tick(); message = nativeSale.Detail; }
+                    if(!nativeSale.Blocking)
+                    { currentPageSale = false; suppression.Release(); message = nativeSale.Detail; }
+                }
+                catch(Exception ex)
+                {
+                    try { nativeSale.Stop(); } catch { }
+                    message = "当前雇员页面出售失败：" + ex.Message;
+                    log.Error(ex, "RetainerWorkshop current-page sale failed");
+                    if(!nativeSale.Blocking) { currentPageSale = false; suppression.Release(); }
+                }
+                if(Environment.TickCount64 >= nextUiPublish) { nextUiPublish = Environment.TickCount64 + 200; Publish(); }
+                return;
+            }
             if(coordinator.Blocking || runtime.Blocking)
             {
                 if(!suppression.TryAcquire(out var error))
@@ -242,12 +304,14 @@ public sealed class Plugin : IDalamudPlugin, IWorkshopActions
         }
         catch(Exception ex) { period = "周期记录：" + ex.Message; }
         var interruption = journal.NeedsAttention || ledger.State == LedgerState.NeedsAttention;
-        var results = runtime.SaleResults.Select(x => $"{x.Character.Name}@{x.Character.World}：{x.Status} · 已核实{x.Count}个/{x.Gil}金币").ToArray();
-        var detail = coordinator.Detail + "\n" + message;
+        var results = currentPageSale
+            ? new[] { $"当前角色：已核实 {nativeSale.SoldItems} 个 / {nativeSale.Gil} 金币" }
+            : runtime.SaleResults.Select(x => $"{x.Character.Name}@{x.Character.World}：{x.Status} · 已核实{x.Count}个/{x.Gil}金币").ToArray();
+        var detail = (currentPageSale ? "当前雇员页面出售：" + nativeSale.Detail : coordinator.Detail) + "\n" + message;
         if(configurationIssue != null) detail += "\n" + configurationIssue;
         if(journal.NeedsAttention) detail += "\n" + journal.Detail;
         if(ledger.Issue != null) detail += "\n" + ledger.Issue;
-        Volatile.Write(ref view, new(coordinator.Blocking || runtime.Blocking, detail, results, period,
+        Volatile.Write(ref view, new(currentPageSale || nativeSale.Blocking || coordinator.Blocking || runtime.Blocking, detail, results, period,
             characters.ToArray(), inventoryPreview, import?.Preview ?? [], import != null && configurationIssue == null,
             interruption, Volatile.Read(ref pending) != 0));
     }

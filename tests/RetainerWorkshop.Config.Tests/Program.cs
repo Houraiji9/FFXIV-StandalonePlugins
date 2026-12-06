@@ -27,6 +27,7 @@ string Vendor() => JsonSerializer.Serialize(new
 });
 var defaults = new WorkshopConfiguration();
 Check(defaults.Version == 1 && !defaults.CraftEnabled && !defaults.Schedule.Enabled && defaults.StopAfterRounds == 0, "no startup or feature enable defaults");
+Check(defaults.Sales.WhitelistOnly, "workshop defaults to whitelist mode");
 Check(defaults.ValidateShape() == null && defaults.Validate() != null, "defaults editable but not runnable");
 Check(defaults.Validate(true) != null, "manual sale needs explicit rules");
 var current = new WorkshopConfiguration
@@ -36,10 +37,11 @@ var current = new WorkshopConfiguration
     RecipeModes = new() { [55] = CraftMode.Standard }, SaleCharacterOrder = [1, 2], ExcludedSaleCharacters = [2],
     Sales = new() { ItemIds = [90], ProtectedItemIds = [91], CategoryProtectedItemIds = new() { [21] = [92] } },
     Schedule = new() { Enabled = true, Mode = PeriodMode.Weekly, RoundsBeforeSale = 9, TimeZoneId = "UTC", ResetMinuteOfDay = 240 },
-    RotationDelays = new() { RelogMs = 4321 }
+    RotationDelays = new() { RelogMs = 4321 }, AutoSellCurrentPage = true
 };
 Check(current.Validate() == null, "configured no-craft run validates");
 var frozen = current.Freeze();
+Check(frozen.AutoSellCurrentPage, "auto current-page sale setting frozen");
 current.Sales.ProtectedItemIds.Add(93); current.Sales.CategoryProtectedItemIds[21].Add(94);
 current.Sales.ItemIds.Add(99); current.RecipeModes[55] = CraftMode.Quick; current.SaleCharacterOrder.Reverse();
 current.ExcludedSaleCharacters.Add(3); current.Schedule.RoundsBeforeSale = 10; current.RotationDelays.RelogMs = 5555;
@@ -62,6 +64,7 @@ malformed.CraftCount = 10000; Check(malformed.Validate() != null, "craft count b
 
 Check(LegacyImport.TryPreview(current, Bridge(), Vendor(), out var preview, out var error), "combined preview " + error);
 var imported = preview!.Configuration;
+Check(imported.Sales.WhitelistOnly, "imported workshop rules use whitelist mode");
 Check(imported.FirstCharacterCid == 10 && imported.CraftCharacterCid == 30 && imported.RecipeId == 123 && imported.CraftCount == 7, "bridge fields copied");
 Check(!imported.CraftEnabled, "old Enabled ignored");
 Check(imported.LastCharacterCid == current.LastCharacterCid && imported.StopAfterRounds == current.StopAfterRounds, "new boundaries preserved");

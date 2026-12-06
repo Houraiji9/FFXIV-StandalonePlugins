@@ -8,7 +8,7 @@ void Reject(Action action, string description)
     try { action(); } catch(InvalidOperationException) { rejected = true; }
     Check(rejected, description);
 }
-SaleRules Rules() => new() { ItemIds = [100], CategoryIds = [10] };
+SaleRules Rules() => new() { ItemIds = [100], CategoryIds = [10], WhitelistOnly = false };
 VendorDelays Fast() => new()
 {
     StartMs = 100, RelogMs = 100, LoginStableMs = 100, NextCharacterMs = 100,
@@ -30,6 +30,11 @@ foreach(var bad in new[] { item with { Container = -1 }, item with { Container =
     Check(!rules.Matches(bad), "nonordinary/empty/unsellable source refused");
 for(var bag = 0; bag < 4; bag++) Check(rules.Matches(item with { Container = bag }), "all four ordinary bags supported");
 Check(rules.Matches(item with { ItemId = 101 }), "enabled category is a sale rule");
+var whitelistRules = new SaleRules { ItemIds = [100], CategoryIds = [10], WhitelistOnly = true };
+Check(whitelistRules.WhitelistOnly && whitelistRules.Matches(item), "whitelist sells listed item");
+Check(!whitelistRules.Matches(item with { ItemId = 101 }), "whitelist ignores category-only items");
+Check(!new SaleRules { CategoryIds = [10], WhitelistOnly = true }.Matches(item), "whitelist mode cannot sell from a category alone");
+Check(new SaleRules { CategoryIds = [10], WhitelistOnly = true }.Validate() != null, "empty whitelist is rejected even with a category");
 Check(!rules.Matches(item with { ItemId = 101, CategoryId = 11 }), "unselected item/category is excluded");
 rules.ProtectedItemIds.Add(100);
 Check(!rules.Matches(item), "global protection defeats explicit and category matches");

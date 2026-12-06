@@ -169,7 +169,8 @@ public static class LegacyImport
         var result = new SaleRules
         {
             ItemIds = ItemIds(Field(value, "ItemIds")), CategoryIds = ItemIds(Field(value, "CategoryIds")),
-            ProtectedItemIds = ItemIds(Field(value, "ProtectedItemIds")), IncludeNq = Bool(value, "IncludeNq"), IncludeHq = Bool(value, "IncludeHq")
+            ProtectedItemIds = ItemIds(Field(value, "ProtectedItemIds")), IncludeNq = Bool(value, "IncludeNq"), IncludeHq = Bool(value, "IncludeHq"),
+            WhitelistOnly = true // Imported explicit items become the Workshop whitelist.
         };
         var groups = Field(value, "CategoryProtectedItemIds"); Object(groups);
         foreach(var field in groups.EnumerateObject())

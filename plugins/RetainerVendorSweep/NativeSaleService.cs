@@ -145,6 +145,99 @@ internal sealed unsafe class NativeSaleService : IVendorSession, IDisposable
         State = hasCandidates ? VendorSessionState.Running : VendorSessionState.Completed;
     }
 
+    // Adopt the retainer inventory page the player already has open. This path never opens the bell,
+    // never switches characters and never closes the page it did not open.
+    internal bool CanBeginCurrentPage(out string? reason)
+    {
+        reason = null;
+        if(disposed || !framework.IsInFrameworkUpdateThread || framework.IsFrameworkUnloading)
+        { reason = "出售必须在有效游戏框架线程启动。"; return false; }
+        if(Blocking) { reason = "上次出售或其窗口尚未清理。"; return false; }
+        if(CheckSupport() is { } unsupported) { reason = unsupported; return false; }
+        if(!SessionMatches) { reason = "角色资料尚未加载。"; return false; }
+        var agent = AgentRetainer.Instance();
+        if(agent == null || !agent->IsAgentActive()) { reason = "当前没有可操作的雇员代理。"; return false; }
+        var addon = RetainerInventory;
+        if(!Visible(addon)) { reason = "请先打开雇员仓库页面。"; return false; }
+        var manager = RetainerManager.Instance();
+        if(manager == null || !manager->IsReady || manager->LastSelectedRetainerId == 0)
+        { reason = "雇员资料尚未就绪。"; return false; }
+        if(!condition[ConditionFlag.OccupiedSummoningBell]) { reason = "请保持雇员铃交互。"; return false; }
+        if(agent->ShopEventHandler == null || !agent->ShopEventHandler->IsTradingWithRetainer)
+        { reason = "当前雇员页面没有可用的出售处理器。"; return false; }
+        if(!ReadReceiver(addon, out var receiver, out var kind) || receiver != (nint)agent || kind != 0)
+        { reason = "雇员仓库窗口归属不符。"; return false; }
+        if(new[] { "SelectYesno", "InputNumeric", "ContextMenu", "Trade", "RetainerList", "SelectString" }.Any(Visible))
+        { reason = "请先关闭其他雇员或确认窗口。"; return false; }
+        return true;
+    }
+
+    internal bool IsCurrentRetainerPageOpen()
+    {
+        var addon = RetainerInventory;
+        var agent = AgentRetainer.Instance();
+        return Visible(addon) && agent != null && agent->IsAgentActive();
+    }
+
+    internal void BeginCurrent(ulong character, SaleRules selectedRules, VendorDelays selectedDelays)
+    {
+        if(!CanBeginCurrentPage(out var reason))
+            throw new VendorBeginRejectedException(reason ?? "当前雇员页面不可出售。");
+        State = VendorSessionState.Idle; SoldItems = Gil = 0;
+        cid = character;
+        Detail = "当前雇员页面尚未开始出售，正在检查启动条件。";
+        retainerId = 0; conversationOwner = shopOwner = 0; retainerName = "";
+        listLease = menuLease = inventoryLease = confirmationLease = null;
+        stopping = ownBell = requestPending = salePending = saleAccepted = saleAccounted = false;
+        closeInventorySent = closeListSent = quitRetainerSent = false;
+        confirmationAnswered = confirmationCancelled = confirmationClosed = false;
+        response = Response.None; responseObserved = true;
+        source = null; pendingAction = null; openedAfter = saleOpenedAfter = stableAt = nextActionAt = deadline = 0;
+        gilBefore = retainerGilBefore = 0; ending = VendorSessionState.Stopped; step = Step.Scan;
+        balance = []; rules = new(); delays = new();
+
+        SaleRules preparedRules;
+        VendorDelays preparedDelays;
+        Dictionary<(int, int), BagSlot> preparedBalance;
+        bool hasCandidates;
+        try
+        {
+            CheckSupport();
+            ArgumentNullException.ThrowIfNull(selectedRules);
+            ArgumentNullException.ThrowIfNull(selectedDelays);
+            if(selectedRules.Validate() is { } invalid) throw new InvalidOperationException(invalid);
+            preparedRules = selectedRules.Freeze(); preparedDelays = selectedDelays.Freeze();
+            if(cid == 0 || !SessionMatches) throw new InvalidOperationException("出售角色与当前角色不符。");
+            preparedBalance = ReadBags();
+            hasCandidates = preparedBalance.Values.Any(x => preparedRules.Matches(x.Item));
+        }
+        catch(Exception ex)
+        {
+            Detail = $"当前雇员页面尚未开始出售：{ex.Message}";
+            throw new VendorBeginRejectedException(Detail, ex);
+        }
+
+        var agent = AgentRetainer.Instance();
+        var addon = RetainerInventory;
+        var manager = RetainerManager.Instance();
+        if(agent == null || addon == null || manager == null)
+            throw new VendorBeginRejectedException("雇员页面在准备期间关闭。");
+        retainerId = manager->LastSelectedRetainerId;
+        shopOwner = (nint)agent->ShopEventHandler;
+        var pointer = (nint)addon;
+        if(!ReadReceiver(addon, out var receiver, out var kind) || receiver != (nint)agent || kind != 0)
+            throw new VendorBeginRejectedException("雇员仓库窗口归属在准备期间变化。");
+        generations[pointer] = ++serial;
+        inventoryLease = new(pointer, serial, receiver, kind);
+        rules = preparedRules; delays = preparedDelays; balance = preparedBalance;
+        ownBell = false; step = hasCandidates ? Step.Scan : Step.Closing;
+        ending = VendorSessionState.Completed; Sent();
+        Detail = hasCandidates
+            ? "已接管当前雇员页面；只出售白名单匹配物品，完成后不会关闭页面。"
+            : "当前背包没有白名单匹配物品；当前雇员页面保持打开。";
+        State = hasCandidates ? VendorSessionState.Running : VendorSessionState.Completed;
+    }
+
     public void Stop()
     {
         if(stopping && ending != VendorSessionState.Completed) return;
@@ -152,7 +245,9 @@ internal sealed unsafe class NativeSaleService : IVendorSession, IDisposable
         ending = State == VendorSessionState.Failed ? VendorSessionState.Failed : VendorSessionState.Stopped;
         if(!Blocking) { State = ending; Detail = "出售已停止。"; return; }
         if(State != VendorSessionState.Failed) State = VendorSessionState.Stopping;
-        Detail = "已撤销后续出售；仅等待在途结果或取消自己的确认窗并退出雇员界面。";
+        Detail = ownBell
+            ? "已撤销后续出售；仅等待在途结果或取消自己的确认窗并退出雇员界面。"
+            : "已撤销后续出售；仅等待在途结果，不会关闭你打开的雇员页面。";
         Sent();
     }
 
@@ -480,8 +575,12 @@ internal sealed unsafe class NativeSaleService : IVendorSession, IDisposable
     private void Finish()
     {
         State = ending; pendingAction = null; stopping = false;
-        if(State == VendorSessionState.Completed) Detail = $"本角色出售完成：{SoldItems} 个，角色金币增加 {Gil}；雇员交互已释放。";
-        else if(State == VendorSessionState.Stopped) Detail = "出售已停止，自己的雇员交互已释放。";
+        if(State == VendorSessionState.Completed) Detail = ownBell
+            ? $"本角色出售完成：{SoldItems} 个，角色金币增加 {Gil}；雇员交互已释放。"
+            : $"当前雇员页面出售完成：{SoldItems} 个，角色金币增加 {Gil}；页面保持打开。";
+        else if(State == VendorSessionState.Stopped) Detail = ownBell
+            ? "出售已停止，自己的雇员交互已释放。"
+            : "当前雇员页面出售已停止；页面保持打开。";
     }
     private void Fail(string text)
     {

@@ -29,11 +29,11 @@ public static class InventoryPreviewRules
         && item.ItemId != 0 && item.Quantity > 0 && item.Sellable && item.UnitPrice > 0;
     private static string Reason(SaleRules rules, VendorItem item)
     {
-        if(IsProtected(rules, item.ItemId)) return "白名单保留";
+        if(IsProtected(rules, item.ItemId)) return "永不售卖名单";
         if(!Supported(item)) return "不可直售或物品资料不可用";
         if(item.Hq ? !rules.IncludeHq : !rules.IncludeNq) return item.Hq ? "HQ 未允许" : "NQ 未允许";
-        if(rules.Matches(item)) return "匹配出售规则（执行时再次核验）";
-        return "未选择出售";
+        if(rules.Matches(item)) return rules.WhitelistOnly ? "白名单匹配（执行时再次核验）" : "匹配出售规则（执行时再次核验）";
+        return rules.WhitelistOnly ? "不在白名单" : "未选择出售";
     }
     public static InventoryPreviewView Project(InventoryPreviewSnapshot snapshot, SaleRules rules)
     {
@@ -45,7 +45,7 @@ public static class InventoryPreviewRules
                 group.Where(x => !x.Item.Hq).Sum(x => (long)x.Item.Quantity),
                 group.Where(x => x.Item.Hq).Sum(x => (long)x.Item.Quantity), group.Count(),
                 group.Where(x => rules.Matches(x.Item)).Sum(x => (long)x.Item.Quantity),
-                !protectedItem && (rules.ItemIds.Contains(id) || rules.CategoryIds.Contains(first.Item.CategoryId)),
+                !protectedItem && (rules.WhitelistOnly ? rules.ItemIds.Contains(id) : rules.ItemIds.Contains(id) || rules.CategoryIds.Contains(first.Item.CategoryId)),
                 protectedItem, group.Any(x => Supported(x.Item)),
                 string.Join("；", group.Select(x => Reason(rules, x.Item)).Distinct()));
         }).ToArray();
@@ -62,8 +62,8 @@ public static class InventoryPreviewRules
             return rules.ItemIds.Add(row.ItemId);
         }
         var changed = rules.ItemIds.Remove(row.ItemId);
-        // Removing an explicit ID is insufficient when a category still selects the item.
-        if(rules.CategoryIds.Contains(row.CategoryId)) changed |= rules.ProtectedItemIds.Add(row.ItemId);
+        // Removing an explicit ID is insufficient when an old category rule still selects the item.
+        if(!rules.WhitelistOnly && rules.CategoryIds.Contains(row.CategoryId)) changed |= rules.ProtectedItemIds.Add(row.ItemId);
         return changed;
     }
     public static bool SetProtection(SaleRules rules, uint id, bool protect)
