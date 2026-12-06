@@ -104,9 +104,9 @@ Check(NumericPopupRules.Check(popup with { ItemStackLimit = 99 }) == NumericChec
 Check(NumericPopupRules.Check(popup with { Minimum = -1 }) == NumericCheck.InvalidRange, "negative bound rejected");
 Check(NumericPopupRules.Check(popup with { Amount = 0 }) == NumericCheck.InvalidRange, "zero amount rejected");
 
-Check(GameCompatibility.IsSupported("2026.10.06.0000.0000", 0x3730), "verified client and layout accepted");
+Check(GameCompatibility.IsSupported(GameCompatibility.RequiredVersion, 0x3730), "verified client and layout accepted");
 Check(!GameCompatibility.IsSupported(null, 0x3730), "unknown client version rejected");
-Check(!GameCompatibility.IsSupported("2026.10.07.0000.0000", 0x3730), "future client version rejected");
+Check(!GameCompatibility.IsSupported("2026.11.26.0000.0000", 0x3730), "future client version rejected");
 Check(!GameCompatibility.IsSupported(GameCompatibility.RequiredVersion, 0x4000), "changed SDK layout rejected");
 Check(GameCompatibility.IsQuantityReceiver(0x10000, 0x13708, 0), "verified inventory numeric receiver accepted");
 Check(!GameCompatibility.IsQuantityReceiver(0x10000, 0x13708, 1), "wrong numeric event kind rejected");
@@ -176,7 +176,7 @@ Check(!TradeRules.PendingSlotMatches(Offer(new BagSlot(0, 0, item, 1), new(0, 1,
 Check(!TradeRules.PendingSlotMatches(temporaryOne, partialPlan, 0, item, 1, false), "gil cannot hide behind pending numeric");
 Check(NumericPopupRules.Check(popup with { Amount = 99, SourceQuantity = 99, ItemStackLimit = 99, Maximum = 999, SlotQuantityCap = 99 }) == NumericCheck.Ready,
     "popup upper range may exceed source but the planned submission never does");
-Check(GameCompatibility.IsSupported("2026.10.06.0000.0000\r\n", 0x3730), "version file trailing newline normalized before exact check");
+Check(GameCompatibility.IsSupported(GameCompatibility.RequiredVersion + "\r\n", 0x3730), "version file trailing newline normalized before exact check");
 // v0.1.2 reproduces the native dual view: raw HandIn slots are symbolic, local cache is resolved.
 TradeOfferSnapshot View(IReadOnlyList<PlannedSlot> expected, params int[] quantities)
 {

@@ -1,6 +1,6 @@
 param(
     [string]$Dotnet = 'dotnet',
-    [string]$DalamudLibPath = (Join-Path $PSScriptRoot '../.sdk/dalamud-26-11-03-01')
+    [string]$DalamudLibPath = (Join-Path $PSScriptRoot '../.sdk/dalamud-26-12-02-02')
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest

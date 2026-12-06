@@ -242,7 +242,7 @@ public sealed class Plugin : IDalamudPlugin
         {
             if(machine.Blocking || !host.LoggedIn) throw new InvalidOperationException("请在空闲、已登录状态预览当前背包。");
             if(!data.GameData.Repositories.TryGetValue("ffxiv", out var repository)
-                || repository.Version?.Trim() != "2026.10.06.0000.0000" || sizeof(InventoryManager) != 0x3730)
+                || repository.Version?.Trim() != VendorNativeCompatibility.Version || sizeof(InventoryManager) != 0x3730)
                 throw new InvalidOperationException("当前客户端未通过库存布局兼容检查。");
             var inventory = InventoryManager.Instance();
             if(inventory == null) throw new InvalidOperationException("角色库存尚未加载。");
