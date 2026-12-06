@@ -1,6 +1,6 @@
 # FF14 独立插件
 
-同一仓库维护四个分别安装、分别配置的国服 Dalamud 插件。**当前版本：BatchTrade 0.1.10.0、RetainerWorkshop 0.1.11.0，其余两个 0.1.9.0；均适配 2026.11.25 客户端。** 雇员工坊 / RetainerWorkshop 统一原制作桥接与直售功能，并增加日／周累计和轮次停机；本版改为白名单出售，支持在已打开的雇员页面单角色出售和打开页面时自动出售。BatchTrade、RetainerCraftBridge 和 RetainerVendorSweep 保留各自项目与配置，不会被新插件覆盖。可下载版本以自定义仓库索引和对应 GitHub Release 为准。
+同一仓库维护四个分别安装、分别配置的国服 Dalamud 插件。**当前版本：BatchTrade 0.1.10.0、RetainerWorkshop 0.1.11.1，其余两个 0.1.9.0；均适配 2026.11.25 客户端。** 雇员工坊 / RetainerWorkshop 统一原制作桥接与直售功能，并增加日／周累计和轮次停机；本版改为白名单出售，支持在已打开的雇员页面单角色出售和打开页面时自动出售。BatchTrade、RetainerCraftBridge 和 RetainerVendorSweep 保留各自项目与配置，不会被新插件覆盖。可下载版本以自定义仓库索引和对应 GitHub Release 为准。
 
 **目标环境为国服 Soil / Dalamud API 15、.NET 10。离线编译和逻辑测试不代表真实客户端验收。** 游戏更新、插件更新后的接口兼容性需要重新核对。无需替换 DailyRoutines、AutoRetainer、Artisan 或 Lifestream 的 DLL。
 
