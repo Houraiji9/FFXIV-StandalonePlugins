@@ -19,7 +19,7 @@ namespace RetainerCraftBridge;
 // Owns only its bell interaction and withdrawals. No Artisan/AutoRetainer internals or mutable IPC are used.
 internal sealed unsafe class MaterialRestockService : IMaterialPreparation
 {
-    private const string SupportedVersion = "2026.10.06.0000.0000";
+    private const string SupportedVersion = "2026.11.25.0000.0000";
     private readonly IFramework framework;
     private readonly IPlayerState player;
     private readonly IObjectTable objects;

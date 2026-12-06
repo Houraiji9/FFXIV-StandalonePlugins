@@ -17,8 +17,8 @@ namespace RetainerCraftBridge;
 // Standard skill selection is left to the user's already-enabled Artisan AutoMode.
 internal sealed unsafe class NativeCraftService : ICraftSession
 {
-    private const string SupportedVersion = "2026.10.06.0000.0000";
-    private const int QuickReceiverRva = 0x28B6760;
+    private const string SupportedVersion = "2026.11.25.0000.0000";
+    private const int QuickReceiverRva = 0x28B7760;
     private readonly IFramework framework;
     private readonly IPlayerState player;
     private readonly ICondition condition;

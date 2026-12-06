@@ -1,6 +1,6 @@
 # 多角色雇员直售（RetainerVendorSweep）
 
-独立 Dalamud API 15 插件，版本 **0.1.6.0 预发布候选**。指定客户端的整堆直售入口已完成静态核实和离线检查；实际发行状态以 GitHub Release、自定义安装索引和任务交付记录为准。静态结论不代表已完成真实出售或多角色流程验收。
+独立 Dalamud API 15 插件，版本 **0.1.9.0**。指定客户端的整堆直售入口已完成静态核实和离线检查；实际发行状态以 GitHub Release、自定义安装索引和任务交付记录为准。静态结论不代表已完成真实出售或多角色流程验收。
 
 ## 功能范围
 
@@ -41,7 +41,7 @@
 
 ## 环境与依赖
 
-开发目标为 Windows x64、.NET 10、国服 Soil／Dalamud API 15，固定 SDK 为 `26-11-03-01`。manifest 的适配目标限定 `2026.10.06.0000.0000`；这是一项版本限制，不是已经通过游戏验证的声明。
+开发目标为 Windows x64、.NET 10、国服 Soil／Dalamud API 15，固定 SDK 为 `26-12-02-02`。manifest 的适配目标限定 `2026.11.25.0000.0000`；这是一项版本限制，不是已经通过游戏验证的声明。
 
 运行设计依赖 AutoRetainer 的公开角色资料与 Lifestream 的公开换角接口，不替换原插件 DLL，不需要 Artisan 或 DailyRoutines 承担出售。接口研究基准为 AutoRetainer 4.6.0.8、Lifestream 2.6.0.5；不能假定其他版本的接口和时序相同。
 
@@ -62,10 +62,10 @@ https://raw.githubusercontent.com/Houraiji9/FFXIV-StandalonePlugins/main/pluginm
 ```powershell
 dotnet build plugins/RetainerVendorSweep/RetainerVendorSweep.csproj -c Release
 dotnet run --project tests/RetainerVendorSweep.Tests/RetainerVendorSweep.Tests.csproj -c Release
-./scripts/Package.ps1 -Tag v0.1.6 -Plugins @('RetainerVendorSweep')
+./scripts/Package.ps1 -Tag v0.1.9 -Plugins @('RetainerVendorSweep')
 ```
 
-`Build.ps1` 构建三个插件并运行各插件测试及既有材料、制作规则测试。选择性打包只生成 `RetainerVendorSweep.zip`、合并后的 `pluginmaster.json`、`SHA256SUMS.txt`；输出索引保留两个未选中插件的完整已有条目。它不写根索引、不提交或发布，非空输出目录拒绝覆盖。
+`Build.ps1` 构建四个插件并运行各插件测试及既有材料、制作规则测试。选择性打包只生成 `RetainerVendorSweep.zip`、合并后的 `pluginmaster.json`、`SHA256SUMS.txt`；输出索引保留未选中插件的完整已有条目。它不写根索引、不提交或发布，非空输出目录拒绝覆盖。
 
 2026-11-03 只读查询 GitHub 未发现 `v0.1.6` 或 `v0.1.6.0` 标签，因此暂用版本 0.1.6.0；这不预留标签，发布前需要重查。
 

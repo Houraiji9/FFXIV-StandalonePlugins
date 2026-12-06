@@ -1,10 +1,10 @@
 # FF14 独立插件
 
-同一仓库维护四个分别安装、分别配置的国服 Dalamud 插件。**雇员工坊 / RetainerWorkshop 0.1.8.0** 统一原制作桥接与直售功能，并增加日／周累计和轮次停机。本版支持读取当前背包后直接勾选出售物品，自动保存名单；空名单也能显示背包内容。BatchTrade 0.1.5.0、RetainerCraftBridge 0.1.4.0 和 RetainerVendorSweep 0.1.6.0 保留各自项目与配置，不会被新插件覆盖。可下载版本以自定义仓库索引和对应 GitHub Release 为准。
+同一仓库维护四个分别安装、分别配置的国服 Dalamud 插件。**0.1.9.0 为 2026.11.25 客户端兼容性更新，四个插件统一版本。** 雇员工坊 / RetainerWorkshop 统一原制作桥接与直售功能，并增加日／周累计和轮次停机；本版支持读取当前背包后直接勾选出售物品，自动保存名单，空名单也能显示背包内容。BatchTrade、RetainerCraftBridge 和 RetainerVendorSweep 保留各自项目与配置，不会被新插件覆盖。可下载版本以自定义仓库索引和对应 GitHub Release 为准。
 
 **目标环境为国服 Soil / Dalamud API 15、.NET 10。离线编译和逻辑测试不代表真实客户端验收。** 游戏更新、插件更新后的接口兼容性需要重新核对。无需替换 DailyRoutines、AutoRetainer、Artisan 或 Lifestream 的 DLL。
 
-原生回调适配限定国服游戏版本 `2026.10.06.0000.0000`；版本不符时拒绝执行，需先更新适配。RetainerWorkshop 使用同一固定基准，完整整合流程尚未实机验收。
+原生回调适配限定国服游戏版本 `2026.11.25.0000.0000`；版本不符时拒绝执行，需先更新适配。RetainerWorkshop 使用同一固定基准，完整整合流程尚未实机验收。
 
 | 插件 | 命令 | 功能 | 运行依赖 |
 | --- | --- | --- | --- |
@@ -64,7 +64,7 @@ RetainerVendorSweep **仅出售角色背包物品，白名单代表保留不售*
 
 ## 开发与构建
 
-Windows、PowerShell 7、.NET SDK 10.0.100（或同功能带的补丁版本）。引用来自固定的 [Soil 26-11-03-01](https://github.com/Dalamud-DailyRoutines/Dalamud/releases/tag/26-11-03-01)，下载后校验 SHA-256；不依赖开发者的本地游戏目录。
+Windows、PowerShell 7、.NET SDK 10.0.100（或同功能带的补丁版本）。引用来自固定的 [Soil 26-12-02-02](https://github.com/Dalamud-DailyRoutines/Dalamud/releases/tag/26-12-02-02)，下载后校验 SHA-256；不依赖开发者的本地游戏目录。
 
 ```powershell
 ./scripts/Get-DalamudSdk.ps1
@@ -84,7 +84,7 @@ dotnet run --project tests/RetainerWorkshop.Config.Tests/RetainerWorkshop.Config
 dotnet run --project tests/RetainerWorkshop.Tests/RetainerWorkshop.Tests.csproj -c Release
 ```
 
-2026-11-05 作者完整本地回归中，四个插件 Release 构建均为 0 警告、0 错误，**1030 项检查通过**：工坊 423 项（104 账本、89 会话、107 配置与背包、123 总调度），既有插件及引擎 607 项。证据与验证边界见 [VALIDATION.md](VALIDATION.md)。仅选新插件的包装须保留三个现有插件的完整索引条目，不重发旧包；独立审查、源码提交、Release、根索引和实际游戏验收各自以对应记录为准。
+2026-12-06 兼容性复核与本地回归中，四个插件 Release 构建均为 0 警告、0 错误，**1030 项检查通过**：工坊 423 项（104 账本、89 会话、107 配置与背包、123 总调度），既有插件及引擎 607 项。证据与验证边界见 [VALIDATION.md](VALIDATION.md) 和 [2026.11.25 兼容性复核](docs/game-2026-11-25-compatibility.md)。仅选新插件的包装须保留三个现有插件的完整索引条目，不重发旧包；独立审查、源码提交、Release、根索引和实际游戏验收各自以对应记录为准。
 
 GitHub Actions 在推送时执行构建和测试，根据 manifest 与已发布索引的版本差异选择要打包的插件。发布流程是：先验证构建产物，上传版本 Release 及 ZIP，然后将已验证 URL 对应的 `pluginmaster.json` 更新到主分支。源码推送与 Release 分发是独立步骤。
 

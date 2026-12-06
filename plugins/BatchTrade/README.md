@@ -2,7 +2,7 @@
 
 独立 Dalamud API 15 插件，向开始时选定的玩家分批赠送一种物品，对方逐笔手动确认。使用 `/batchtrade` 打开设置，`/batchtrade stop` 停止任务。插件加载后默认空闲，不自动恢复上次任务。
 
-**0.1.5.0 仅适配国服客户端 `2026.10.06.0000.0000`。** 已通过编译和 218 项离线规则检查；本版完整游戏交易流程仍待验证。运行时不依赖 DailyRoutines、OmenTools、Artisan 或 AutoRetainer。
+**0.1.9.0 仅适配国服客户端 `2026.11.25.0000.0000`。** 已通过编译和 218 项离线规则检查；本版完整游戏交易流程仍待验证。运行时不依赖 DailyRoutines、OmenTools、Artisan 或 AutoRetainer。
 
 ## 数量与使用
 
