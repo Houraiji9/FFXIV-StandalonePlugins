@@ -14,12 +14,14 @@ public sealed class SaleRules
     public Dictionary<uint, HashSet<uint>> CategoryProtectedItemIds { get; set; } = [];
     public bool IncludeNq { get; set; } = true;
     public bool IncludeHq { get; set; }
+    // Whitelist mode: only ItemIds are sold. Category rules are kept for old configs but ignored.
+    public bool WhitelistOnly { get; set; }
 
     public SaleRules Freeze() => new()
     {
         ItemIds = new(ItemIds), CategoryIds = new(CategoryIds), ProtectedItemIds = new(ProtectedItemIds),
         CategoryProtectedItemIds = CategoryProtectedItemIds.ToDictionary(x => x.Key, x => new HashSet<uint>(x.Value)),
-        IncludeNq = IncludeNq, IncludeHq = IncludeHq
+        IncludeNq = IncludeNq, IncludeHq = IncludeHq, WhitelistOnly = WhitelistOnly
     };
 
     public string? Validate()
@@ -27,7 +29,8 @@ public sealed class SaleRules
         if(ItemIds == null || CategoryIds == null || ProtectedItemIds == null || CategoryProtectedItemIds == null)
             return "出售或保护规则缺失。";
         if(!IncludeNq && !IncludeHq) return "至少选择一种允许出售的品质。";
-        if(ItemIds.Count == 0 && CategoryIds.Count == 0) return "请选择至少一个出售物品或物品类别。";
+        if(WhitelistOnly && ItemIds.Count == 0) return "白名单为空；请把要出售的道具加入白名单。";
+        if(!WhitelistOnly && ItemIds.Count == 0 && CategoryIds.Count == 0) return "请选择至少一个出售物品或物品类别。";
         if(ItemIds.Contains(0) || CategoryIds.Contains(0) || ProtectedItemIds.Contains(0) ||
            CategoryProtectedItemIds.Any(x => x.Key == 0 || x.Value == null || x.Value.Contains(0)))
             return "规则含有无效的物品或类别编号。";
@@ -43,6 +46,7 @@ public sealed class SaleRules
         // Every protected item is protected globally, even if its category is disabled or changed.
         if(ProtectedItemIds.Contains(item.ItemId) || CategoryProtectedItemIds.Values.Any(x => x == null || x.Contains(item.ItemId)))
             return false;
+        if(WhitelistOnly) return ItemIds.Contains(item.ItemId);
         return ItemIds.Contains(item.ItemId) || CategoryIds.Contains(item.CategoryId);
     }
 }

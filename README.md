@@ -1,6 +1,6 @@
 # FF14 独立插件
 
-同一仓库维护四个分别安装、分别配置的国服 Dalamud 插件。**0.1.9.0 为 2026.11.25 客户端兼容性更新，四个插件统一版本。** 雇员工坊 / RetainerWorkshop 统一原制作桥接与直售功能，并增加日／周累计和轮次停机；本版支持读取当前背包后直接勾选出售物品，自动保存名单，空名单也能显示背包内容。BatchTrade、RetainerCraftBridge 和 RetainerVendorSweep 保留各自项目与配置，不会被新插件覆盖。可下载版本以自定义仓库索引和对应 GitHub Release 为准。
+同一仓库维护四个分别安装、分别配置的国服 Dalamud 插件。**当前版本：BatchTrade 0.1.10.0、RetainerWorkshop 0.1.11.0，其余两个 0.1.9.0；均适配 2026.11.25 客户端。** 雇员工坊 / RetainerWorkshop 统一原制作桥接与直售功能，并增加日／周累计和轮次停机；本版改为白名单出售，支持在已打开的雇员页面单角色出售和打开页面时自动出售。BatchTrade、RetainerCraftBridge 和 RetainerVendorSweep 保留各自项目与配置，不会被新插件覆盖。可下载版本以自定义仓库索引和对应 GitHub Release 为准。
 
 **目标环境为国服 Soil / Dalamud API 15、.NET 10。离线编译和逻辑测试不代表真实客户端验收。** 游戏更新、插件更新后的接口兼容性需要重新核对。无需替换 DailyRoutines、AutoRetainer、Artisan 或 Lifestream 的 DLL。
 
@@ -11,7 +11,7 @@
 | 批量物品交易 / BatchTrade | `/batchtrade` | 当前角色向选中的玩家连续赠送一种指定物品，接收方默认逐笔手动确认，也可启用仅限指定角色的自动确认 | Dalamud API 15；不依赖 DailyRoutines |
 | 雇员收取后制作 / RetainerCraftBridge | `/retainercraft` | AutoRetainer 轮转至指定制作角色并收完雇员后制作；开头角色雇员再次到期时停止制作并恢复收取 | AutoRetainer、Artisan、Lifestream |
 | 多角色雇员直售 / RetainerVendorSweep | `/retainersell` | 手动启动，通过附近雇员铃直售角色背包物品；白名单保留，所选角色处理一遍即停 | AutoRetainer、Lifestream |
-| 雇员工坊 / RetainerWorkshop | `/workshop` | 统一收取、可选制作和角色背包直售；日／周完成 N 轮自动出售一次，本次完成 M 轮后收尾待机 | AutoRetainer、Lifestream；启用制作时另需 Artisan |
+| 雇员工坊 / RetainerWorkshop | `/workshop` | 统一收取、可选制作和角色背包直售；白名单模式，支持当前雇员页面单角色出售与打开页面时自动出售；日／周完成 N 轮自动出售一次，本次完成 M 轮后收尾待机 | AutoRetainer、Lifestream；启用制作时另需 Artisan |
 
 **使用 RetainerWorkshop 前须停用 RetainerCraftBridge 和 RetainerVendorSweep。** 旧两个插件保持安装但关闭窗口不足以满足独占要求。BatchTrade 保持独立，不属于此次整合；不要在雇员工坊运行时同时启动交易或其他会操作背包、雇员、制作和换角的流程。
 

@@ -17,14 +17,14 @@ internal static class InventoryPreviewTests
         };
         var snapshot = new InventoryPreviewSnapshot(10, input, DateTimeOffset.UtcNow);
         input.Clear();
-        var rules = new SaleRules();
+        var rules = new SaleRules { WhitelistOnly = true };
         InventoryPreviewView View() => InventoryPreviewRules.Project(snapshot, rules);
         InventoryPreviewRow Row(uint id) => View().Rows.Single(x => x.ItemId == id);
         check(snapshot.Items.Count == 6, "snapshot freezes input collection");
         check(View().Rows.Length == 4 && View().Slots == 6 && View().Quantity == 1114, "empty rules still show every carried item and stack");
         check(View().MatchedSlots == 0 && View().MatchedQuantity == 0, "empty sale list means zero matching, not empty inventory");
         check(Row(100).NqQuantity == 1000 && Row(100).HqQuantity == 99 && Row(100).Slots == 3, "same item aggregates separate stacks and qualities");
-        check(!Row(100).Selected && Row(100).Status.Contains("未选择出售"), "unselected inventory explains why it will not sell");
+        check(!Row(100).Selected && Row(100).Status.Contains("不在白名单"), "unselected inventory explains why it will not sell");
         check(!Row(300).CanSelect && !Row(400).CanSelect, "unsupported and unknown items remain visible without selection permission");
         check(!InventoryPreviewRules.SetSaleSelection(rules, Row(300), true) && !rules.ItemIds.Contains(300), "unsupported item cannot be added from inventory");
         check(InventoryPreviewRules.SetSaleSelection(rules, Row(100), true) && rules.ItemIds.SetEquals([100u]), "inventory checkbox adds item ID to real sale rules");
@@ -43,6 +43,7 @@ internal static class InventoryPreviewTests
         check(InventoryPreviewRules.SetProtection(rules, 100, false) && View().MatchedQuantity == 1099, "explicit unprotect restores existing sale eligibility");
         check(InventoryPreviewRules.SetSaleSelection(rules, Row(100), false) && !rules.ItemIds.Contains(100) && View().MatchedQuantity == 0, "uncheck removes explicit ID selection");
         rules.CategoryIds.Add(10);
+        rules.WhitelistOnly = false;
         check(Row(100).Selected && View().MatchedQuantity == 1099, "category selection is reflected by inventory checkbox");
         check(InventoryPreviewRules.SetSaleSelection(rules, Row(100), false) && rules.ProtectedItemIds.Contains(100), "uncheck category-selected item explicitly protects it");
         check(View().MatchedQuantity == 0 && !Row(100).Selected && rules.CategoryIds.Contains(10), "category remains enabled but unchecked item cannot sell");
