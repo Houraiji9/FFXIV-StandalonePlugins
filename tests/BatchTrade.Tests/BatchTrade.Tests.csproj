@@ -5,6 +5,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../plugins/BatchTrade/TradeRules.cs" Link="TradeRules.cs" />
+    <Compile Include="../../plugins/BatchTrade/AutoConfirmRules.cs" Link="AutoConfirmRules.cs" />
     <Compile Include="../../plugins/BatchTrade/GameCompatibility.cs" Link="GameCompatibility.cs" />
     <Compile Include="../../plugins/BatchTrade/TradeOfferRules.cs" Link="TradeOfferRules.cs" />
   </ItemGroup>
