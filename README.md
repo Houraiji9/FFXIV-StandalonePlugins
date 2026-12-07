@@ -1,6 +1,6 @@
 # FF14 独立插件
 
-同一仓库维护四个分别安装、分别配置的国服 Dalamud 插件。**当前版本：BatchTrade 0.1.10.0、RetainerWorkshop 0.1.11.1，其余两个 0.1.9.0；均适配 2026.11.25 客户端。** 雇员工坊 / RetainerWorkshop 统一原制作桥接与直售功能，并增加日／周累计和轮次停机；本版改为白名单出售，支持在已打开的雇员页面单角色出售和打开页面时自动出售。BatchTrade、RetainerCraftBridge 和 RetainerVendorSweep 保留各自项目与配置，不会被新插件覆盖。可下载版本以自定义仓库索引和对应 GitHub Release 为准。
+同一仓库维护五个分别安装、分别配置的国服 Dalamud 插件。**当前版本：BatchTrade 0.1.10.0、RetainerWorkshop 0.1.11.1、ChatWatch 0.1.12.0，其余两个 0.1.9.0；均适配 2026.11.25 客户端。** 雇员工坊 / RetainerWorkshop 统一原制作桥接与直售功能，并增加日／周累计和轮次停机；本版改为白名单出售，支持在已打开的雇员页面单角色出售和打开页面时自动出售。BatchTrade、RetainerCraftBridge 和 RetainerVendorSweep 保留各自项目与配置，不会被新插件覆盖。可下载版本以自定义仓库索引和对应 GitHub Release 为准。
 
 **目标环境为国服 Soil / Dalamud API 15、.NET 10。离线编译和逻辑测试不代表真实客户端验收。** 游戏更新、插件更新后的接口兼容性需要重新核对。无需替换 DailyRoutines、AutoRetainer、Artisan 或 Lifestream 的 DLL。
 
@@ -12,6 +12,7 @@
 | 雇员收取后制作 / RetainerCraftBridge | `/retainercraft` | AutoRetainer 轮转至指定制作角色并收完雇员后制作；开头角色雇员再次到期时停止制作并恢复收取 | AutoRetainer、Artisan、Lifestream |
 | 多角色雇员直售 / RetainerVendorSweep | `/retainersell` | 手动启动，通过附近雇员铃直售角色背包物品；白名单保留，所选角色处理一遍即停 | AutoRetainer、Lifestream |
 | 雇员工坊 / RetainerWorkshop | `/workshop` | 统一收取、可选制作和角色背包直售；白名单模式，支持当前雇员页面单角色出售与打开页面时自动出售；日／周完成 N 轮自动出售一次，本次完成 M 轮后收尾待机 | AutoRetainer、Lifestream；启用制作时另需 Artisan |
+| 聊天记录 / ChatWatch | `/chatwatch` | 按角色记录私聊收发，同一台机器上的多个客户端共享记录，支持按角色、时间范围和关键词回看 | Dalamud API 15；不依赖其他插件 |
 
 **使用 RetainerWorkshop 前须停用 RetainerCraftBridge 和 RetainerVendorSweep。** 旧两个插件保持安装但关闭窗口不足以满足独占要求。BatchTrade 保持独立，不属于此次整合；不要在雇员工坊运行时同时启动交易或其他会操作背包、雇员、制作和换角的流程。
 
@@ -24,7 +25,7 @@
    https://raw.githubusercontent.com/Houraiji9/FFXIV-StandalonePlugins/main/pluginmaster.json
    ```
 
-3. 刷新插件安装器，按需搜索“批量物品交易”“雇员收取后制作”“多角色雇员直售”或“雇员工坊”。安装器提供的版本与下载地址由索引决定；也可在 GitHub Releases 核对对应版本和摘要。
+3. 刷新插件安装器，按需搜索“批量物品交易”“雇员收取后制作”“多角色雇员直售”“雇员工坊”或“聊天记录”。安装器提供的版本与下载地址由索引决定；也可在 GitHub Releases 核对对应版本和摘要。
 4. 用上表命令打开配置。所有插件加载后都不自动开始任务；雇员工坊的制作阶段和日／周自动直售也默认关闭，需自行配置后手动开始。
 
 安装包见 [GitHub Releases](https://github.com/Houraiji9/FFXIV-StandalonePlugins/releases)。本仓库不分发原版 AutoRetainer、Artisan、Lifestream、DailyRoutines 或 Dalamud 本体，请从各自原有渠道安装依赖。另一台电脑需自行配置角色和物品；本仓库不上传、同步任何个人配置。
@@ -35,6 +36,7 @@
 - [雇员后制作：循环交接、配方次数与依赖检查](plugins/RetainerCraftBridge/README.md)
 - [多角色雇员直售：保留白名单、附近铃与单次遍历](plugins/RetainerVendorSweep/README.md)
 - [雇员工坊：统一调度、日周累计、轮次停机与旧配置导入](plugins/RetainerWorkshop/README.md)
+- [聊天记录：按角色保存私聊、跨客户端回看](plugins/ChatWatch/README.md)
 - [接口与第三方许可来源](THIRD-PARTY-NOTICES.md)
 - [验证范围与客户端验收记录](VALIDATION.md)
 

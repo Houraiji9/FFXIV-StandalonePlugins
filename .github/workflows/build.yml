@@ -44,7 +44,7 @@ jobs:
           REQUESTED_TAG: ${{ inputs.tag }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $known = @('BatchTrade', 'RetainerCraftBridge', 'RetainerVendorSweep', 'RetainerWorkshop')
+          $known = @('BatchTrade', 'RetainerCraftBridge', 'RetainerVendorSweep', 'RetainerWorkshop', 'ChatWatch')
           $index = @(Get-Content pluginmaster.json -Raw | ConvertFrom-Json)
           $manifests = @{}
           foreach ($name in $known) {

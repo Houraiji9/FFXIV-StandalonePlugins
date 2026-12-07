@@ -98,5 +98,31 @@
     "LastUpdate": 1796560100,
     "IsHide": false,
     "IsTestingExclusive": false
+  },
+  {
+    "Author": "Houraiji9",
+    "Name": "聊天记录",
+    "InternalName": "ChatWatch",
+    "AssemblyVersion": "0.1.12.0",
+    "Description": "实时记录本角色的私聊收发，按角色保存到本地；同一台机器上的任一客户端都可以打开窗口，汇总回看两个账号的私聊。使用 /chatwatch 打开。",
+    "Punchline": "按角色保存并回看私聊，切号也不丢。",
+    "ApplicableVersion": "2026.11.25.0000.0000",
+    "DalamudApiLevel": 15,
+    "RepoUrl": "https://github.com/Houraiji9/FFXIV-StandalonePlugins",
+    "Tags": [
+      "聊天",
+      "私聊",
+      "tell",
+      "chat"
+    ],
+    "LoadRequiredState": 0,
+    "LoadSync": false,
+    "CanUnloadAsync": false,
+    "DownloadLinkInstall": "https://github.com/Houraiji9/FFXIV-StandalonePlugins/releases/download/v0.1.12/ChatWatch.zip",
+    "DownloadLinkUpdate": "https://github.com/Houraiji9/FFXIV-StandalonePlugins/releases/download/v0.1.12/ChatWatch.zip",
+    "DownloadLinkTesting": "https://github.com/Houraiji9/FFXIV-StandalonePlugins/releases/download/v0.1.12/ChatWatch.zip",
+    "LastUpdate": 1796658890,
+    "IsHide": false,
+    "IsTestingExclusive": false
   }
 ]
